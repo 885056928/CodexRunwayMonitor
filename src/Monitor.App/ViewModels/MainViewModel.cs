@@ -35,8 +35,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string LastCheck => Display.Time(status.LastCheck);
     public string LastSuccess => Display.Time(status.LastSuccess);
     public string NextCheck => status.Running ? Display.Time(status.NextCheck) : "暂停期间不自动检查";
+    // 时钟与日期分行显示，先转换为本地时间，跨日时日期与偏移量才会一致。
+    public DateTimeOffset? LocalLastCheck => status.LastCheck?.ToLocalTime();
+    public DateTimeOffset? LocalLastSuccess => status.LastSuccess?.ToLocalTime();
+    public DateTimeOffset? LocalNextCheck => status.Running ? status.NextCheck?.ToLocalTime() : null;
     public string Network => status.Message;
-    public string LatestTime => Display.ResetTime(status.Latest);
+    public bool HasEvent => status.Latest is not null;
+    public string LatestTime => !HasEvent && status.LastSuccess.HasValue ? "暂无完成记录" : Display.ResetTime(status.Latest);
     public string Announcement => Display.Time(status.Latest?.AnnouncedAt);
     public string EventId => status.Latest?.Id ?? "—";
     public string Kind => status.Latest?.Kind ?? "—";

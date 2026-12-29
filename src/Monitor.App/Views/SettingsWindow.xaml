@@ -10,107 +10,94 @@
     ShowInTaskbar="False"
     Style="{StaticResource {x:Type Window}}"
     WindowStartupLocation="CenterOwner">
-    <DockPanel Margin="24">
-        <TextBlock
-            DockPanel.Dock="Top"
-            Style="{StaticResource Section}"
-            Text="监控设置" />
-        <StackPanel DockPanel.Dock="Bottom">
-            <TextBlock
-                x:Name="ErrorText"
-                MinHeight="42"
-                Margin="0,12,0,8"
-                AutomationProperties.LiveSetting="Assertive"
-                Foreground="{DynamicResource DangerBrush}"
-                Text="{Binding ErrorText}" />
-            <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
-                <Button
-                    x:Name="SaveButton"
-                    Command="{Binding SaveCommand}"
-                    Content="保存设置" />
-                <Button
-                    x:Name="CancelButton"
-                    Content="取消"
-                    IsCancel="True"
-                    IsEnabled="{Binding CanClose}" />
+    <Window.Resources>
+        <Style x:Key="GroupTitle" TargetType="TextBlock" BasedOn="{StaticResource Section}">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+    </Window.Resources>
+    <DockPanel>
+        <Border Style="{StaticResource Header}" DockPanel.Dock="Top" Padding="20,12">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource Glyph}" Text="&#xE713;" />
+                <TextBlock Style="{StaticResource Section}" Text="监控设置" />
             </StackPanel>
-        </StackPanel>
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="0,0,12,0">
-                <Label Content="API 基础地址" Target="{Binding ElementName=ApiUrl}" />
-                <TextBox
-                    x:Name="ApiUrl"
-                    AutomationProperties.Name="API 基础地址"
-                    Text="{Binding ApiBaseUrl, UpdateSourceTrigger=PropertyChanged}" />
-                <Label
-                    Margin="0,12,0,0"
-                    Content="{Binding IntervalLabel}"
-                    Target="{Binding ElementName=Interval}" />
-                <TextBox
-                    x:Name="Interval"
-                    AutomationProperties.Name="检查间隔（分钟）"
-                    Text="{Binding IntervalText, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock
-                    Margin="0,8,0,0"
-                    Style="{StaticResource Muted}"
-                    Text="默认 5 分钟。手动检查与自动检查共享每小时 20 次额度。" />
-                <Label
-                    Margin="0,12,0,0"
-                    Content="{Binding TimeoutLabel}"
-                    Target="{Binding ElementName=TimeoutSeconds}" />
-                <TextBox
-                    x:Name="TimeoutSeconds"
-                    AutomationProperties.Name="请求超时（秒）"
-                    Text="{Binding TimeoutText, UpdateSourceTrigger=PropertyChanged}" />
-                <Label
-                    Margin="0,12,0,0"
-                    Content="提醒自动关闭（秒，0 表示手动关闭）"
-                    Target="{Binding ElementName=AutoClose}" />
-                <TextBox
-                    x:Name="AutoClose"
-                    AutomationProperties.Name="提醒自动关闭（秒）"
-                    Text="{Binding AutoCloseText, UpdateSourceTrigger=PropertyChanged}" />
-                <Separator Margin="0,20" />
-                <CheckBox
-                    x:Name="AutoStart"
-                    Content="程序启动后自动监控"
-                    IsChecked="{Binding AutoStartMonitoring}" />
-                <CheckBox
-                    x:Name="SilentStart"
-                    Content="静默启动（不显示主窗口，直接后台监控）"
-                    IsChecked="{Binding SilentStart}" />
-                <CheckBox
-                    x:Name="WindowsStartup"
-                    Content="登录 Windows 时自动启动"
-                    IsChecked="{Binding StartWithWindows}" />
-                <CheckBox
-                    x:Name="Tray"
-                    Content="关闭或最小化主窗口时进入系统托盘"
-                    IsChecked="{Binding MinimizeToTray}" />
-                <CheckBox
-                    x:Name="Notifications"
-                    Content="检测到新事件时显示提醒"
-                    IsChecked="{Binding EnableNotification}" />
-                <CheckBox
-                    x:Name="Sound"
-                    Content="提醒时播放系统声音"
-                    IsChecked="{Binding EnableSound}" />
-                <CheckBox
-                    x:Name="Silent"
-                    Content="首次成功检查只保存基线，不提醒历史事件"
-                    IsChecked="{Binding FirstRunSilent}" />
-                <CheckBox
-                    x:Name="Logging"
-                    Content="保存运行日志"
-                    IsChecked="{Binding EnableLogging}" />
-                <TextBlock Style="{StaticResource Muted}" Text="关闭通知期间的事件仍会计为已处理；重新开启不会补发。" />
-                <Separator Margin="0,20" />
-                <CheckBox
-                    x:Name="UsageReporting"
-                    Content="允许发送使用统计（默认开启）"
-                    IsChecked="{Binding EnableUsageReporting}" />
-                <TextBlock Style="{StaticResource Muted}"
-                    Text="用于统计当前在线设备和公网 IP。开启后每约 60 秒发送随机设备标识和软件版本，服务器从连接获取公网 IP。不读取账号、计算机名或硬件信息；未配置统计服务器时不发送。关闭并保存后停止上报，服务器最迟 3 分钟后移出在线列表。" />
+        </Border>
+        <Border Style="{StaticResource Header}" DockPanel.Dock="Bottom" Padding="20,12" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Orientation="Horizontal">
+                    <Button x:Name="CancelButton" MinWidth="76" Content="取消" IsCancel="True" IsEnabled="{Binding CanClose}" />
+                    <Button x:Name="SaveButton" Margin="10,0,0,0" Style="{StaticResource Primary}"
+                            Command="{Binding SaveCommand}" Content="保存设置" />
+                </StackPanel>
+                <TextBlock x:Name="ErrorText" VerticalAlignment="Center" Margin="0,0,12,0"
+                           AutomationProperties.LiveSetting="Assertive" Foreground="{DynamicResource DangerBrush}"
+                           Text="{Binding ErrorText}" />
+            </DockPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="18,14">
+                <Border Style="{StaticResource Panel}" Padding="16,12">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="检查规则" />
+                        <Label Content="API 基础地址" Target="{Binding ElementName=ApiUrl}" />
+                        <TextBox x:Name="ApiUrl" AutomationProperties.Name="API 基础地址"
+                                 Text="{Binding ApiBaseUrl, UpdateSourceTrigger=PropertyChanged}" />
+                        <Grid Margin="0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Label Target="{Binding ElementName=Interval}" FontSize="13" Content="{Binding IntervalLabel}" />
+                            <TextBox x:Name="Interval" Grid.Row="1" AutomationProperties.Name="检查间隔（分钟）"
+                                     Text="{Binding IntervalText, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Grid.Column="2" Target="{Binding ElementName=TimeoutSeconds}" FontSize="13" Content="{Binding TimeoutLabel}" />
+                            <TextBox x:Name="TimeoutSeconds" Grid.Row="1" Grid.Column="2" AutomationProperties.Name="请求超时（秒）"
+                                     Text="{Binding TimeoutText, UpdateSourceTrigger=PropertyChanged}" />
+                        </Grid>
+                        <TextBlock Style="{StaticResource Muted}" Text="默认每 5 分钟检查。手动与自动检查合计每小时最多 20 次。" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Panel}" Padding="16,12" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="事件提醒" />
+                        <DockPanel Margin="0,0,0,12">
+                            <TextBox x:Name="AutoClose" DockPanel.Dock="Right" Width="86" AutomationProperties.Name="提醒自动关闭（秒）"
+                                     Text="{Binding AutoCloseText, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label VerticalAlignment="Center" Padding="0" Content="提醒自动关闭（秒，0 表示手动关闭）" Target="{Binding ElementName=AutoClose}" />
+                        </DockPanel>
+                        <CheckBox x:Name="Notifications" Content="检测到新事件时显示提醒" IsChecked="{Binding EnableNotification}" />
+                        <CheckBox x:Name="Sound" Content="提醒时播放系统声音" IsChecked="{Binding EnableSound}" />
+                        <CheckBox x:Name="Silent" Content="首次成功检查只保存基线，不提醒历史事件" IsChecked="{Binding FirstRunSilent}" />
+                        <TextBlock Style="{StaticResource Muted}" Text="关闭提醒期间的事件仍会计为已处理，重新开启后不会补发。" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Panel}" Padding="16,12" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="启动与托盘" />
+                        <CheckBox x:Name="AutoStart" Content="程序启动后自动监控" IsChecked="{Binding AutoStartMonitoring}" />
+                        <CheckBox x:Name="SilentStart" Content="静默启动（不显示主窗口，直接后台监控）" IsChecked="{Binding SilentStart}" />
+                        <CheckBox x:Name="WindowsStartup" Content="登录 Windows 时自动启动" IsChecked="{Binding StartWithWindows}" />
+                        <CheckBox x:Name="Tray" Margin="0" Content="关闭或最小化主窗口时进入系统托盘" IsChecked="{Binding MinimizeToTray}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Panel}" Padding="16,12" Margin="0,12,0,0">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="日志与使用统计" />
+                        <CheckBox x:Name="Logging" Content="保存运行日志" IsChecked="{Binding EnableLogging}" />
+                        <CheckBox x:Name="UsageReporting" Content="允许发送使用统计（默认开启）" IsChecked="{Binding EnableUsageReporting}" />
+                        <TextBlock Style="{StaticResource Muted}"
+                                   Text="用于统计当前在线设备和公网 IP。开启后每约 60 秒发送随机设备标识和软件版本，服务器从连接获取公网 IP。不读取账号、计算机名或硬件信息。未配置统计服务器时不发送。关闭并保存后停止上报，服务器最迟 3 分钟后移出在线列表。" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

@@ -99,6 +99,9 @@ internal static class Program
             window.Width = 900;
             window.Height = 600;
             await RenderAsync(window, Path.Combine(output, "error-minimum.png"));
+            var hints = (DockPanel)window.FindName("ConnectionHints");
+            Check(hints.TranslatePoint(new Point(), window).Y >= address.TranslatePoint(new Point(0, address.ActualHeight), window).Y,
+                "最小窗口下连接提示位于输入框下方，不遮挡服务器地址");
 
             handler.Status = HttpStatusCode.OK;
             handler.Empty = true;

@@ -72,6 +72,9 @@ internal static class Program
             Check(controller.ViewModel.State == "监控中" && controller.ViewModel.LatestTime == "实际重置时间未知", "Main window shows monitoring and honest unknown time");
             Check(!Application.Current.Windows.OfType<NotificationWindow>().Any(), "First successful event is silent");
             await Render(main, Path.Combine(output, "main.png"));
+            var eventDetails = (StackPanel)main.FindName("EventDetails");
+            Check(eventDetails.IsVisible && controller.ViewModel.LocalLastCheck?.Offset == controller.Monitor.Status.LastCheck?.ToLocalTime().Offset,
+                "A completed record shows its details and local check time");
             var settings = new SettingsWindow(controller)
             {
                 Owner = main
@@ -88,6 +91,11 @@ internal static class Program
                     await Until(() => ((TextBlock)settings.FindName("ErrorText")).Text.Contains("3–1440"));
                     Check(((TextBlock)settings.FindName("ErrorText")).Text.Contains("3–1440"), "Settings validation preserves invalid input and displays correction");
                     await Render(settings, Path.Combine(output, "settings-validation.png"));
+                    settings.Width = settings.MinWidth;
+                    settings.Height = settings.MinHeight;
+                    await Render(settings, Path.Combine(output, "settings-minimum.png"));
+                    Check(save.IsVisible && save.TranslatePoint(new Point(0, save.ActualHeight), settings).Y <= settings.ActualHeight,
+                        "Settings actions stay in the minimum window after validation");
                     interval.Text = "7";
                     ((CheckBox)settings.FindName("SilentStart")).IsChecked = true;
                     InvokeButton(save);
@@ -127,6 +135,13 @@ internal static class Program
             main.Width = 640;
             main.Height = 520;
             await Render(main, Path.Combine(output, "main-narrow-error.png"));
+            var details = (ScrollViewer)main.FindName("MonitorDetails");
+            details.ScrollToEnd();
+            await Render(main, Path.Combine(output, "main-narrow-event.png"));
+            var checkButton = Descendants<Button>(main).Single(item => Equals(item.Content, "立即检查"));
+            Check(eventDetails.IsVisible && checkButton.TranslatePoint(new Point(), main).Y >= 0 &&
+                checkButton.TranslatePoint(new Point(0, checkButton.ActualHeight), main).Y <= details.TranslatePoint(new Point(), main).Y,
+                "Checking stays available above the scrollable event after an error");
             main.Close();
             Check(!main.IsVisible && !controller.Exiting, "Main close hides to tray without stopping application");
             controller.ShowMain();
@@ -187,12 +202,28 @@ internal static class Program
             await silentController.DisposeAsync();
             var legacy = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{\"AutoStartMonitoring\":false}")!;
             Check(!legacy.SilentStart, "Existing settings without SilentStart keep normal window startup");
-            await using var normalController = await AppController.CreateAsync(Path.Combine(temp, "normal-start"), new HttpClient(new Handler(() => new HttpResponseMessage())));
+            // 实际重置和公告分属两个时刻，避免界面误用公告时间。
+            const string completed = """
+                {"ok":true,"data":{"id":"smoke-completed","kind":"reset_completed","resetType":"global",
+                "effectiveAt":"2026-09-12T08:00:00Z","announcedAt":"2026-09-12T08:09:17Z","text":"测试记录：已完成全局额度重置。"}}
+                """;
+            await using var normalController = await AppController.CreateAsync(Path.Combine(temp, "normal-start"),
+                new HttpClient(new Handler(() => new HttpResponseMessage { Content = new StringContent(completed) })));
             await normalController.SaveSettingsAsync(legacy);
             var normalMain = new MainWindow(normalController);
             normalController.Attach(normalMain, false);
             await normalController.StartAsync();
             Check(normalMain.IsVisible && !normalController.Monitor.Status.Running, "Disabled silent startup preserves visible paused startup preference");
+            await Render(normalMain, Path.Combine(output, "main-paused.png"));
+            Check(((TextBlock)normalMain.FindName("LatestTime")).Text == "等待首次成功检查",
+                "Paused startup with no event is waiting for its first check");
+            await normalController.Monitor.StartAsync();
+            await Until(() => normalController.ViewModel.LocalNextCheck.HasValue && normalController.ViewModel.HasEvent);
+            await Render(normalMain, Path.Combine(output, "main-completed.png"));
+            var resetTime = new DateTimeOffset(2026, 9, 12, 8, 0, 0, TimeSpan.Zero);
+            Check(((TextBlock)normalMain.FindName("LatestTime")).Text == Display.Time(resetTime) &&
+                normalController.ViewModel.Announcement == Display.Time(resetTime.AddMinutes(9).AddSeconds(17)),
+                "The event time and the later announcement are distinct in the monitor");
             await normalController.DisposeAsync();
             await VerifyOperationDiagnosticsAsync(Path.Combine(temp, "operation-error"));
             await VerifyCheckCommandAsync(Path.Combine(temp, "command-test"));
@@ -266,6 +297,9 @@ internal static class Program
             release.TrySetResult();
             await Until(() => controller.Monitor.Status.LastSuccess.HasValue && command.CanExecute(null));
             Check(calls == 1, "Check command becomes available again after completion");
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(((TextBlock)main.FindName("LatestTime")).Text == "暂无完成记录" && !((StackPanel)main.FindName("EventDetails")).IsVisible,
+                "A successful empty response differs from waiting for a first check and hides empty metadata");
         }
         finally
         {

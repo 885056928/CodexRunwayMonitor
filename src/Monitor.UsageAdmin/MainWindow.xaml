@@ -4,7 +4,19 @@
         Title="使用情况统计管理端" Width="1100" Height="760" MinWidth="900" MinHeight="600"
         Style="{StaticResource {x:Type Window}}"
         WindowStartupLocation="CenterScreen">
-    <Grid Margin="24">
+    <Window.Resources>
+        <Style x:Key="TableValue" TargetType="TextBlock">
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+        </Style>
+        <Style x:Key="InstallationIdValue" TargetType="TextBlock" BasedOn="{StaticResource TableValue}">
+            <Setter Property="FontFamily" Value="Consolas" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="24,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -14,13 +26,19 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <StackPanel Margin="0,0,0,12">
-            <TextBlock Text="使用情况统计" FontSize="26" FontWeight="SemiBold" />
-            <TextBlock Text="在线客户端与不同公网 IP 数均不代表真实人数；同一公网 IP 可有多个客户端。"
-                       Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0" />
-        </StackPanel>
+        <DockPanel Margin="0,0,0,14">
+            <Border DockPanel.Dock="Right" VerticalAlignment="Center" BorderThickness="4,0,0,0"
+                    BorderBrush="{DynamicResource AccentBrush}" Padding="12,2,0,2">
+                <TextBlock Text="{Binding State}" Style="{StaticResource StatusMessage}" FontWeight="SemiBold" />
+            </Border>
+            <StackPanel>
+                <TextBlock Text="使用情况统计" FontSize="23" FontWeight="SemiBold" />
+                <TextBlock Text="在线客户端数和公网 IP 数都不代表实际人数，同一公网 IP 下可以有多个客户端。"
+                           Style="{StaticResource Muted}" Margin="0,4,0,0" />
+            </StackPanel>
+        </DockPanel>
 
-        <Border Grid.Row="1" Style="{StaticResource Panel}" Padding="16" Margin="0,0,0,12">
+        <Border Grid.Row="1" Style="{StaticResource Panel}" Padding="16,12" Margin="0,0,0,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="3*" />
@@ -33,6 +51,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Label Content="服务器地址(_S)" Target="{Binding ElementName=ServerAddress}" Padding="0,0,0,6" />
                 <TextBox x:Name="ServerAddress" Grid.Row="1" Text="{Binding ServerAddress, UpdateSourceTrigger=PropertyChanged}"
@@ -43,29 +62,36 @@
                              IsEnabled="{Binding CanEditConnection}" PasswordChanged="OnPasswordChanged" MaxLength="128"
                              AutomationProperties.Name="管理密钥，连接成功后本地加密保存" TabIndex="1"
                              ToolTip="连接成功后由当前 Windows 用户加密保存；下次打开自动填入。" />
-                <Button x:Name="ConnectButton" Grid.Row="1" Grid.Column="4" Content="连接(_C)" Margin="0,0,8,0"
+                <Button x:Name="ConnectButton" Style="{StaticResource Primary}" Grid.Row="1" Grid.Column="4" Content="连接(_C)" Margin="0,0,8,0"
                         MinHeight="34" Padding="10,4" Command="{Binding ConnectCommand}" IsDefault="True" TabIndex="2" />
                 <Button x:Name="DisconnectButton" Grid.Row="1" Grid.Column="5" Content="断开(_D)" Margin="0"
                         MinHeight="34" Padding="10,4" Command="{Binding DisconnectCommand}" TabIndex="3" />
+                <DockPanel x:Name="ConnectionHints" Grid.Row="2" Grid.ColumnSpan="6" Margin="0,8,0,0">
+                    <TextBlock Style="{StaticResource Muted}" Text="连接成功后本地加密保存，下次打开自动填入。" />
+                    <TextBlock Text="{Binding ConnectionNotice}" Style="{StaticResource Muted}" Margin="12,0,0,0"
+                               AutomationProperties.LiveSetting="Polite" />
+                </DockPanel>
             </Grid>
         </Border>
 
         <Border Grid.Row="2" Style="{StaticResource Panel}" Padding="16,12" Margin="0,0,0,12">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="160" />
-                    <ColumnDefinition Width="170" />
+                    <ColumnDefinition Width="180" />
+                    <ColumnDefinition Width="190" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
-                    <TextBlock Text="在线客户端数" Foreground="{DynamicResource MutedBrush}" />
-                    <TextBlock x:Name="OnlineClientsText" Text="{Binding OnlineClients}" FontSize="26" FontWeight="SemiBold" />
+                    <TextBlock Text="在线客户端数" Style="{StaticResource Muted}" />
+                    <TextBlock x:Name="OnlineClientsText" Text="{Binding OnlineClients}" FontFamily="Segoe UI" FontSize="28" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
                 </StackPanel>
-                <StackPanel Grid.Column="1">
-                    <TextBlock Text="不同公网 IP 数" Foreground="{DynamicResource MutedBrush}" />
-                    <TextBlock x:Name="OnlineIpsText" Text="{Binding OnlineIps}" FontSize="26" FontWeight="SemiBold" />
-                </StackPanel>
-                <Grid Grid.Column="2" VerticalAlignment="Center">
+                <Border Grid.Column="1" Padding="20,0,0,0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1,0">
+                    <StackPanel>
+                        <TextBlock Text="不同公网 IP 数" Style="{StaticResource Muted}" />
+                        <TextBlock x:Name="OnlineIpsText" Text="{Binding OnlineIps}" FontFamily="Segoe UI" FontSize="28" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                    </StackPanel>
+                </Border>
+                <Grid Grid.Column="2" Margin="24,0,0,0" VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -82,24 +108,10 @@
             </Grid>
         </Border>
 
-        <Border Grid.Row="3" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="4,0,0,0" Padding="12,0,0,0" Margin="0,0,0,12">
-            <StackPanel>
-                <TextBlock Text="{Binding State}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
-                <TextBlock x:Name="StatusText" Text="{Binding Status}" Margin="0,4,0,0" MinHeight="40"
-                           AutomationProperties.LiveSetting="Polite">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding HasError}" Value="True">
-                                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </StackPanel>
-        </Border>
+        <DockPanel Grid.Row="3" Margin="0,0,0,10">
+            <TextBlock Text="在线客户端" Style="{StaticResource Section}" Margin="0,0,16,0" VerticalAlignment="Center" />
+            <TextBlock x:Name="StatusText" Text="{Binding Status}" Style="{StaticResource StatusMessage}" VerticalAlignment="Center" />
+        </DockPanel>
 
         <Grid Grid.Row="4" MinHeight="80" Margin="0,0,0,12">
             <DataGrid x:Name="ClientsGrid" ItemsSource="{Binding Clients}" AutoGenerateColumns="False"
@@ -109,11 +121,21 @@
                       Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource InkBrush}"
                       BorderBrush="{DynamicResource BorderBrush}" HorizontalGridLinesBrush="{DynamicResource BorderBrush}"
                       RowHeight="34" ColumnHeaderHeight="36" AutomationProperties.Name="在线客户端列表">
+                <DataGrid.ColumnHeaderStyle>
+                    <Style TargetType="DataGridColumnHeader">
+                        <Setter Property="Padding" Value="12,0" />
+                        <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+                        <Setter Property="BorderThickness" Value="0,0,0,1" />
+                        <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+                        <Setter Property="FontWeight" Value="SemiBold" />
+                    </Style>
+                </DataGrid.ColumnHeaderStyle>
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="公网 IP" Binding="{Binding IpAddress}" Width="150" />
-                    <DataGridTextColumn Header="版本" Binding="{Binding Version}" Width="95" />
-                    <DataGridTextColumn Header="随机安装 ID" Binding="{Binding InstallationId}" Width="295" />
-                    <DataGridTextColumn Header="最后心跳（本地时间）" Binding="{Binding LastSeen, StringFormat={}{0:yyyy-MM-dd HH:mm:ss zzz}, Converter={StaticResource LocalTimeConverter}}"
+                    <DataGridTextColumn ElementStyle="{StaticResource TableValue}" Header="公网 IP" Binding="{Binding IpAddress}" Width="160" />
+                    <DataGridTextColumn ElementStyle="{StaticResource TableValue}" Header="版本" Binding="{Binding Version}" Width="95" />
+                    <DataGridTextColumn ElementStyle="{StaticResource InstallationIdValue}" Header="随机安装 ID" Binding="{Binding InstallationId}" Width="300" />
+                    <DataGridTextColumn ElementStyle="{StaticResource TableValue}" Header="最后心跳（本地时间）" Binding="{Binding LastSeen, StringFormat={}{0:yyyy-MM-dd HH:mm:ss zzz}, Converter={StaticResource LocalTimeConverter}}"
                                         Width="*" MinWidth="240" />
                 </DataGrid.Columns>
             </DataGrid>
@@ -137,17 +159,12 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="{Binding DataNotice}" Foreground="{DynamicResource MutedBrush}" />
-                <TextBlock Text="{Binding ConnectionNotice}" TextWrapping="Wrap" FontSize="12"
-                           Foreground="{DynamicResource MutedBrush}" AutomationProperties.LiveSetting="Polite" />
-                <TextBlock Text="连接成功后本地加密保存，下次打开自动填入。" FontSize="12" Foreground="{DynamicResource MutedBrush}" />
-            </StackPanel>
+            <TextBlock VerticalAlignment="Center" Text="{Binding DataNotice}" Style="{StaticResource StatusMessage}" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="{Binding PageDescription}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <Button x:Name="PreviousPageButton" Content="上一页(_P)" Command="{Binding PreviousPageCommand}" Margin="0,0,8,0" TabIndex="5" />
                 <Button x:Name="NextPageButton" Content="下一页(_N)" Command="{Binding NextPageCommand}" Margin="0,0,8,0" TabIndex="6" />
-                <Button x:Name="RefreshButton" Content="刷新(_R)" Command="{Binding RefreshCommand}" Margin="0" TabIndex="7" />
+                <Button x:Name="RefreshButton" Tag="&#xE72C;" Style="{StaticResource Primary}" Content="刷新(_R)" Command="{Binding RefreshCommand}" Margin="0" TabIndex="7" />
             </StackPanel>
         </Grid>
     </Grid>

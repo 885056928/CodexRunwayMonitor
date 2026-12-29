@@ -10,46 +10,39 @@
     Style="{StaticResource {x:Type Window}}"
     Topmost="True"
     WindowStartupLocation="Manual">
-    <Grid Margin="28">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <DockPanel>
+        <Border Style="{StaticResource Header}" DockPanel.Dock="Top">
+            <DockPanel>
+                <Image Width="42" Height="42" Margin="0,0,12,0" Source="../Resources/AppIcon.png"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource Section}" Text="Codex 额度重置提醒" />
+                    <TextBlock Style="{StaticResource Muted}" Text="CodexRunway 发布了新的重置完成记录" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Style="{StaticResource Header}" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Width="96" Margin="16,0,0,0" VerticalAlignment="Center"
+                        Style="{StaticResource Primary}" Click="Dismiss_Click" Content="知道了" IsDefault="True" />
+                <TextBlock x:Name="CloseHint" VerticalAlignment="Center" Style="{StaticResource Muted}" />
+            </DockPanel>
+        </Border>
         <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel>
-                <TextBlock
-                    Margin="0,0,0,16"
-                    FontSize="24"
-                    FontWeight="SemiBold"
-                    Text="Codex 额度重置提醒" />
-                <TextBlock Margin="0,0,0,24" Text="检测到新的 Codex 额度重置完成事件！" />
-                <TextBlock Style="{StaticResource Muted}" Text="实际重置时间" />
-                <TextBlock
-                    x:Name="ResetTime"
-                    Margin="0,0,0,16"
-                    FontSize="19"
-                    FontWeight="SemiBold" />
-                <TextBlock x:Name="AnnouncedTime" Style="{StaticResource Muted}" />
-                <TextBlock Style="{StaticResource Muted}" Text="事件类型：reset_completed" />
-                <TextBlock
-                    x:Name="EventId"
-                    FontFamily="Consolas"
-                    FontSize="12"
-                    Style="{StaticResource Muted}" />
-            </StackPanel>
+            <Border Margin="20,16" Style="{StaticResource Panel}">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Muted}" Text="最新完成事件" />
+                    <TextBlock x:Name="ResetTime" Margin="0,3,0,12" FontSize="21" FontWeight="SemiBold" />
+                    <TextBlock x:Name="AnnouncedTime" />
+                    <Border Margin="0,12,0,0" Padding="0,10,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource Muted}" Text="事件类型：reset_completed" />
+                            <TextBlock x:Name="EventId" Margin="0,4,0,0" Style="{StaticResource Muted}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
         </ScrollViewer>
-        <DockPanel Grid.Row="1" Margin="0,20,0,0">
-            <Button
-                HorizontalAlignment="Right"
-                Click="Dismiss_Click"
-                Content="知道了"
-                DockPanel.Dock="Right"
-                IsDefault="True" />
-            <TextBlock
-                x:Name="CloseHint"
-                VerticalAlignment="Center"
-                Style="{StaticResource Muted}" />
-        </DockPanel>
-    </Grid>
+    </DockPanel>
 </Window>
 
