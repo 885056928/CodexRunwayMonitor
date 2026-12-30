@@ -24,7 +24,7 @@ public partial class StatisticsWindow : Window
 
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(StatisticsViewModel.Details))
+        if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(StatisticsViewModel.Details))
         {
             DetailsScroll.ScrollToTop();
         }

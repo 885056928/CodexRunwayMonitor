@@ -6,8 +6,9 @@ namespace Monitor.App;
 
 public sealed class StatisticsDetail
 {
-    public StatisticsDetail(ResetDayEntry entry)
+    public StatisticsDetail(ResetDayEntry entry, DateOnly date)
     {
+        Date = date;
         var item = entry.Item;
         Accent = EventViewModel.AccentFor(item);
         Title = item.ResetType switch
@@ -43,7 +44,7 @@ public sealed class StatisticsDetail
         else
         {
             Timing = entry.ActualTime is { } time
-                ? $"{(item.ResetType == "banked" ? "发放" : "到账")}时间 {time:HH:mm}（北京时间） · {time:M 月 d 日}"
+                ? $"{(item.ResetType == "banked" ? "发放" : "到账")}时间 {time:HH:mm}（北京时间）"
                 : item.EffectiveAt is null ? "来源未提供实际时间" : "来源标记的实际时间尚未到达";
             if (entry.VerifiedAt is { } verified)
             {
@@ -52,6 +53,7 @@ public sealed class StatisticsDetail
         }
     }
 
+    public DateOnly Date { get; }
     public Brush Accent { get; }
     public string Title { get; }
     public string Status { get; }

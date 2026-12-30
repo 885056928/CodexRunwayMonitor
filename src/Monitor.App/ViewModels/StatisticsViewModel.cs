@@ -51,10 +51,7 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
                 return;
             }
             selectedDay = value;
-            Details = value.Entries.Select(entry => new StatisticsDetail(entry)).ToArray();
             Notify(nameof(SelectedDay));
-            Notify(nameof(Details));
-            Notify(nameof(IsEmpty));
         }
     }
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -163,9 +160,14 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
 
     private void Show(ResetStatistics statistics)
     {
-        var selection = SelectedDay?.Date ?? statistics.Days.Where(day => day.Key >= statistics.Start)
-            .Select(day => day.Key).DefaultIfEmpty(statistics.Today).Max();
         Data = statistics;
+        // 时间线只随统计快照更新。切换日历时保留正在阅读的公告、原文展开状态和滚动位置。
+        Details = statistics.Days
+            .Where(day => day.Key >= statistics.Start && day.Key <= statistics.Today)
+            .OrderByDescending(day => day.Key)
+            .SelectMany(day => day.Select(entry => new StatisticsDetail(entry, day.Key)))
+            .ToArray();
+        var selection = SelectedDay?.Date ?? Details.FirstOrDefault()?.Date ?? statistics.Today;
         Status = $"更新于 {statistics.AsOf:MM/dd HH:mm}　·　间隔按相邻两次自动重置计算，预告不计入次数";
         SelectDate(selection > statistics.Today ? statistics.Today : selection);
         Notify(string.Empty);
@@ -293,7 +295,6 @@ public sealed class StatisticsDay
     public bool HasCard => Entries.Any(e => e.IsCard);
     public bool HasSchedule => Entries.Any(e => e.Item.IsSchedule);
     public bool HasOther => Entries.Any(e => !e.Item.IsSchedule && !e.IsCard && !e.IsAutomatic);
-    public string Label => $"{Date:M 月 d 日}" + (IsToday ? "　今天" : "");
     public string Hint => $"{Date:yyyy-MM-dd}　自动重置 {Count(true)} 次，发卡 {Count(false)} 次，预告 {Entries.Count(e => e.Item.IsSchedule)} 条";
 
     private int Count(bool automatic)

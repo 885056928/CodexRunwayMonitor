@@ -182,12 +182,12 @@
                                         <StackPanel>
                                             <DockPanel>
                                                 <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Command="{Binding LastResetCommand}"
-                                                        Content="{Binding LastReset}" ToolTip="查看当天记录" Foreground="{DynamicResource AccentBrush}" />
+                                                        Content="{Binding LastReset}" ToolTip="在日历中定位当天" Foreground="{DynamicResource AccentBrush}" />
                                                 <TextBlock Text="上次自动重置" VerticalAlignment="Center" />
                                             </DockPanel>
                                             <DockPanel>
                                                 <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Command="{Binding LastCardCommand}"
-                                                        Content="{Binding LastCard}" ToolTip="查看当天记录" Foreground="{DynamicResource AccentBrush}" />
+                                                        Content="{Binding LastCard}" ToolTip="在日历中定位当天" Foreground="{DynamicResource AccentBrush}" />
                                                 <TextBlock Text="上次发放重置卡" VerticalAlignment="Center" />
                                             </DockPanel>
                                         </StackPanel>
@@ -210,12 +210,12 @@
                         <DockPanel>
                             <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,4,6,14">
                                 <DockPanel>
-                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" Text="{Binding SelectedDay.Date.Year}" VerticalAlignment="Center" />
-                                    <TextBlock Style="{StaticResource Section}" Text="{Binding SelectedDay.Label}" />
+                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" Text="{Binding Details.Length, StringFormat=共 {0} 条}" VerticalAlignment="Center" />
+                                    <TextBlock Style="{StaticResource Section}" Text="近 90 天重置动态" />
                                 </DockPanel>
                             </Border>
                             <Grid>
-                                <TextBlock Style="{StaticResource Muted}" Text="当天暂无公开记录" HorizontalAlignment="Center"
+                                <TextBlock Style="{StaticResource Muted}" Text="近 90 天暂无公开记录" HorizontalAlignment="Center"
                                            VerticalAlignment="Center" Visibility="{Binding IsEmpty, Converter={StaticResource VisibleIf}}" />
                                 <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <ItemsControl ItemsSource="{Binding Details}" Margin="0,0,6,0">
@@ -223,10 +223,11 @@
                                             <DataTemplate>
                                                 <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,16,0,20">
                                                     <StackPanel>
-                                                        <StackPanel Orientation="Horizontal">
+                                                        <DockPanel>
+                                                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" Text="{Binding Date, StringFormat={}{0:yyyy-MM-dd}}" />
                                                             <Ellipse Style="{StaticResource Dot}" Fill="{Binding Accent}" Margin="0,0,6,0" />
                                                             <TextBlock Text="{Binding Status}" Foreground="{Binding Accent}" FontSize="13" />
-                                                        </StackPanel>
+                                                        </DockPanel>
                                                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="16" Margin="0,8,0,4" />
                                                         <TextBlock Text="{Binding Timing}" Style="{StaticResource Muted}" LineHeight="21" />
                                                         <Border Style="{StaticResource Panel}" Padding="14,12" Margin="0,12,0,0"

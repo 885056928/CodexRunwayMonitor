@@ -285,7 +285,9 @@ internal static class Program
             {"ok":true,"data":{"page":2,"hasNext":false,"items":[
               {"id":"5","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-20,11)}}}"},
               {"id":"6","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-43,8)}}}"},
-              {"id":"7","kind":"reset_completed","resetType":"global_and_banked","effectiveAt":"{{{Stamp(-50,10)}}}"}
+              {"id":"7","kind":"reset_completed","resetType":"global_and_banked","effectiveAt":"{{{Stamp(-50,10)}}}"},
+              {"id":"boundary","kind":"reset_completed","resetType":"banked","effectiveAt":null,"announcedAt":"{{{Stamp(-88,0)}}}"},
+              {"id":"outside","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-89,23,59)}}}"}
             ]}}
             """);
         pages.Enqueue($$$"""
@@ -311,21 +313,35 @@ internal static class Program
         Check(model.Data is { ResetCount: 6, CardCount: 3 } && model.Days.Length == 42 &&
             model.SelectedDay is { HasReset: true, HasSchedule: true } && controller.Monitor.Status.Latest is null,
             "Statistics collects paged records without changing monitoring state");
-        Check(model.Details.Length == 2 && model.Details[0].IsRelated && model.Details[0].Post.HasOriginal &&
+        var timeline = model.Details;
+        Check(timeline.Length == 10 && timeline[^1].Date == model.Data!.Start && timeline[^1].Post.Item.Id == "boundary" &&
+            timeline.Select(item => item.Date).SequenceEqual(timeline.Select(item => item.Date).OrderDescending()),
+            "Timeline spans the inclusive 90-day window, including undated completions by announcement date");
+        Check(model.Details[0].IsRelated && model.Details[0].Post.HasOriginal &&
             model.Details[0].Timing.Contains("08:57") && model.Details[1].Timing.Contains("16:00"),
             "Day detail shows verified time, linked original and Beijing schedule window");
         await Render(window, Path.Combine(output, "statistics.png"));
+        var scroll = (ScrollViewer)window.FindName("DetailsScroll");
+        scroll.ScrollToVerticalOffset(240);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var offset = scroll.VerticalOffset;
         var calendar = (ListBox)window.FindName("CalendarDays");
         var another = model.Days.First(d => d.Enabled && d.Date != model.SelectedDay!.Date);
         calendar.SetCurrentValue(ListBox.SelectedItemProperty, another);
-        Check(model.SelectedDay == another && model.Details.Length == another.Entries.Length, "Selecting a calendar cell reloads the daily details");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.SelectedDay == another && model.Details == timeline && offset > 0 && scroll.VerticalOffset == offset,
+            "Selecting a calendar cell preserves the full timeline and scroll position");
         model.PreviousCommand.Execute(null);
         Check(model.NextCommand.CanExecute(null), "Calendar navigates to the previous month");
         model.LastCardCommand.Execute(null);
-        Check(model.SelectedDay!.HasCard && model.Details.Single().Title.Contains("重置卡"), "Last card opens its own day");
+        Check(model.SelectedDay!.HasCard && model.Details == timeline, "Last card navigates the calendar without filtering the timeline");
         model.TodayCommand.Execute(null);
-        Check(model.SelectedDay.IsToday && model.IsEmpty, "Today shows an empty day without carrying over old posts");
+        Check(model.SelectedDay.IsToday && model.SelectedDay.Entries.Length == 0 && model.Details == timeline,
+            "An empty day leaves the timeline visible");
         model.LastResetCommand.Execute(null);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.Details == timeline && scroll.VerticalOffset == offset, "Month and shortcut navigation preserve the reading position");
+        scroll.ScrollToTop();
         window.Width = window.MinWidth;
         window.Height = window.MinHeight;
         await Render(window, Path.Combine(output, "statistics-small.png"));
@@ -354,7 +370,7 @@ internal static class Program
         partial.Show();
         var partialModel = (StatisticsViewModel)partial.DataContext;
         await Until(() => partialModel.HasError);
-        Check(partialModel.Data?.LastReset?.Year == 2001 && partialModel.Status.Contains("预告暂不可用"),
+        Check(partialModel.Data?.LastReset?.Year == 2001 && partialModel.IsEmpty && partialModel.Status.Contains("预告暂不可用"),
             "An unavailable schedule feed still allows a complete count of actual resets");
         partial.Close();
 
