@@ -10,6 +10,11 @@ public sealed record AppSettings
     public const int MinimumAutoCloseNotificationSeconds = 0;
     public const int MaximumAutoCloseNotificationSeconds = 3600;
 
+    public const int MinimumReminderIntervalMinutes = 1;
+    public const int MaximumReminderIntervalMinutes = 1440;
+    public const int MinimumReminderRepeats = 1;
+    public const int MaximumReminderRepeats = 99;
+
     public const int RequestsPerHour = 60;
 
     public string ApiBaseUrl { get; init; } = "https://www.codexrunway.com/openapi/v1";
@@ -29,7 +34,16 @@ public sealed record AppSettings
     public bool EnableLogging { get; init; } = true;
     public bool EnableUsageReporting { get; init; } = true;
     public int AutoCloseNotificationSeconds { get; init; } = 10;
+    public bool EnableRepeatReminder { get; init; } = true;
+    public int ReminderIntervalMinutes { get; init; } = 15;
+    public int MaxReminderRepeats { get; init; } = 3;
     public bool FirstRunSilent { get; init; } = true;
+
+    public bool CanRepeatReminder(int repeatCount)
+    {
+        // 首次弹窗不占用重复次数。改为手动关闭后，先前排定的重提醒也应失效。
+        return EnableNotification && EnableRepeatReminder && AutoCloseNotificationSeconds > 0 && repeatCount < MaxReminderRepeats;
+    }
 
     public bool ShouldNotify(ResetEvent value)
     {
@@ -60,5 +74,13 @@ public sealed record AppSettings
             throw new ArgumentException($"请求超时须为 {MinimumRequestTimeoutSeconds}–{MaximumRequestTimeoutSeconds} 秒。");
         if (AutoCloseNotificationSeconds is < MinimumAutoCloseNotificationSeconds or > MaximumAutoCloseNotificationSeconds)
             throw new ArgumentException($"自动关闭须为 {MinimumAutoCloseNotificationSeconds}–{MaximumAutoCloseNotificationSeconds} 秒，0 表示手动关闭。");
+        if (ReminderIntervalMinutes is < MinimumReminderIntervalMinutes or > MaximumReminderIntervalMinutes)
+        {
+            throw new ArgumentException($"重复间隔须为 {MinimumReminderIntervalMinutes}–{MaximumReminderIntervalMinutes} 分钟。");
+        }
+        if (MaxReminderRepeats is < MinimumReminderRepeats or > MaximumReminderRepeats)
+        {
+            throw new ArgumentException($"最多重复次数须为 {MinimumReminderRepeats}–{MaximumReminderRepeats} 次。");
+        }
     }
 }

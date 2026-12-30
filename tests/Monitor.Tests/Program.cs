@@ -164,7 +164,9 @@ tests.Add(("Settings enforce inclusive numeric boundaries", () =>
     {
         new AppSettings { CheckIntervalMinutes = 2 }, new AppSettings { CheckIntervalMinutes = 1441 },
         new AppSettings { RequestTimeoutSeconds = 4 }, new AppSettings { RequestTimeoutSeconds = 121 },
-        new AppSettings { AutoCloseNotificationSeconds = -1 }, new AppSettings { AutoCloseNotificationSeconds = 3601 }
+        new AppSettings { AutoCloseNotificationSeconds = -1 }, new AppSettings { AutoCloseNotificationSeconds = 3601 },
+        new AppSettings { ReminderIntervalMinutes = 0 }, new AppSettings { ReminderIntervalMinutes = 1441 },
+        new AppSettings { MaxReminderRepeats = 0 }, new AppSettings { MaxReminderRepeats = 100 }
     })
     {
         bool rejected = false;
@@ -361,6 +363,17 @@ tests.Add(("Statistics queries both feeds and preserves the polling allowance", 
         queries[1].Contains("kind=reset_scheduled") && queries.All(query => query.Contains("lang=zh-CN")));
     await service.CheckAsync();
     Check(queries.Count == 3 && service.Status.LastSuccess.HasValue);
+}));
+tests.Add(("Old settings preserve notification preferences and supply bounded repeat defaults", () =>
+{
+    var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("""{"EnableSound":false,"AutoCloseNotificationSeconds":7}""")!;
+    settings.Validate();
+    Check(!settings.EnableSound && settings.AutoCloseNotificationSeconds == 7 && settings.EnableRepeatReminder);
+    Check(settings.ReminderIntervalMinutes == 15 && settings.MaxReminderRepeats == 3 &&
+        settings.CanRepeatReminder(2) && !settings.CanRepeatReminder(3));
+    new AppSettings { ReminderIntervalMinutes = 1, MaxReminderRepeats = 1 }.Validate();
+    new AppSettings { ReminderIntervalMinutes = 1440, MaxReminderRepeats = 99 }.Validate();
+    return Task.CompletedTask;
 }));
 var failures = 0;
 if (args.Contains("--live")) tests.Add(("Live official API via C# HttpClient", async () =>

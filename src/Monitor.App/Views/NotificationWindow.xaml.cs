@@ -10,15 +10,19 @@ public partial class NotificationWindow : Window
     }
 
     public NotificationWindow(ResetEvent value, int autoCloseSeconds, Action<string> log, TimeProvider clock)
+        : this(value, new AppSettings { AutoCloseNotificationSeconds = autoCloseSeconds }, 0, log, clock)
+    {
+    }
+
+    internal NotificationWindow(ResetEvent value, AppSettings settings, int repeatCount, Action<string> log, TimeProvider clock)
     {
         InitializeComponent();
         this.log = log;
         this.clock = clock;
-        autoCloseDelay = TimeSpan.FromSeconds(autoCloseSeconds);
+        this.repeatCount = repeatCount;
+        autoCloseDelay = TimeSpan.FromSeconds(settings.AutoCloseNotificationSeconds);
         DataContext = new EventViewModel(value, clock);
-        CloseHint.Text = autoCloseSeconds > 0
-            ? $"{autoCloseSeconds} 秒后自动关闭；未确认则 {NotificationService.ReminderIntervalMinutes} 分钟后再次提醒。"
-            : "请点击“知道了”确认；关闭窗口后仍会再次提醒。";
+        UpdateReminderHint(settings);
         Loaded += OnLoaded;
         Closed += OnClosed;
         PreviewKeyDown += OnPreviewKeyDown;
@@ -28,19 +32,47 @@ public partial class NotificationWindow : Window
     private readonly TimeSpan autoCloseDelay;
     private ITimer? timer;
     private readonly Action<string> log;
-    private bool automatic;
+    private readonly int repeatCount;
+    private string closeReason = "手动关闭（× 或 Alt+F4）";
+    private bool serviceClosed;
     public bool IsAcknowledged { get; private set; }
+    internal bool TimedOut { get; private set; }
+
+    internal void UpdateReminderHint(AppSettings settings)
+    {
+        var progress = repeatCount > 0 ? $"第 {repeatCount} 次重复提醒。 " : "";
+        if (autoCloseDelay == TimeSpan.Zero)
+        {
+            CloseHint.Text = progress + "手动关闭即确认，不再重复提醒。";
+            return;
+        }
+        var next = settings.CanRepeatReminder(repeatCount)
+            ? $"超时后 {settings.ReminderIntervalMinutes} 分钟再提醒。"
+            : "超时后不再提醒。";
+        CloseHint.Text = $"{progress}{autoCloseDelay.TotalSeconds:0} 秒后自动关闭。{next}手动关闭即确认。";
+    }
+
+    internal void CloseFromService(string reason)
+    {
+        serviceClosed = true;
+        SafeClose(reason);
+    }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ScreenPlacement.CenterPrimary(this);
         if (timer is null && autoCloseDelay > TimeSpan.Zero)
+        {
             timer = clock.CreateTimer(OnAutoCloseTimer, null, autoCloseDelay, Timeout.InfiniteTimeSpan);
+        }
     }
 
     private void OnAutoCloseTimer(object? state)
     {
-        if (Dispatcher.HasShutdownStarted) return;
+        if (Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
         try
         {
             Dispatcher.BeginInvoke(AutomaticallyClose);
@@ -53,33 +85,40 @@ public partial class NotificationWindow : Window
 
     private void AutomaticallyClose()
     {
-        if (!IsVisible) return;
-        automatic = true;
-        SafeClose();
+        // 计时器回调可能在手动关闭前就已入队，已关闭的窗口不得重新标记为超时。
+        if (!IsVisible)
+        {
+            return;
+        }
+        TimedOut = true;
+        SafeClose("自动超时");
     }
 
     private void Dismiss_Click(object sender, RoutedEventArgs e)
     {
-        // 只有明确操作确认按钮才算已读；超时、标题栏和 Esc 关闭均保留待确认状态。
-        IsAcknowledged = true;
-        SafeClose();
+        SafeClose("点击知道了");
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape) return;
+        if (e.Key != Key.Escape)
+        {
+            return;
+        }
         e.Handled = true;
-        SafeClose();
+        SafeClose("Esc");
     }
 
     private void OnClosed(object? sender, EventArgs e)
     {
         timer?.Dispose();
-        log(IsAcknowledged ? "用户确认提醒" : automatic ? "提醒自动关闭，尚未确认" : "用户关闭提醒，尚未确认");
+        IsAcknowledged = !TimedOut && !serviceClosed;
+        log($"关闭提醒，原因 {closeReason}");
     }
 
-    private void SafeClose()
+    private void SafeClose(string reason)
     {
+        closeReason = reason;
         try
         {
             Close();

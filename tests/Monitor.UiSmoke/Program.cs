@@ -96,6 +96,18 @@ internal static class Program
                 {
                     var interval = (TextBox)settings.FindName("Interval");
                     var save = (Button)settings.FindName("SaveButton");
+                    var repeat = (CheckBox)settings.FindName("RepeatReminder");
+                    var minutes = (TextBox)settings.FindName("ReminderInterval");
+                    var repeats = (TextBox)settings.FindName("MaxRepeats");
+                    var autoClose = (TextBox)settings.FindName("AutoClose");
+                    Check(repeat.IsChecked == true && minutes.Text == "15" && repeats.Text == "3", "Repeat preferences load default values");
+                    await Render(settings, Path.Combine(output, "reminder-settings.png"));
+                    repeat.IsChecked = false;
+                    Check(!minutes.IsEnabled && !repeats.IsEnabled, "Disabling repeat disables its input fields");
+                    repeat.IsChecked = true;
+                    autoClose.Text = "0";
+                    Check(!repeat.IsEnabled && !minutes.IsEnabled, "Manual close disables repeat preferences");
+                    autoClose.Text = "1";
                     interval.Text = "0";
                     InvokeButton(save);
                     await Until(() => ((TextBlock)settings.FindName("ErrorText")).Text.Contains("3–1440"));
@@ -107,6 +119,17 @@ internal static class Program
                     Check(save.IsVisible && save.TranslatePoint(new Point(0, save.ActualHeight), settings).Y <= settings.ActualHeight,
                         "Settings actions stay in the minimum window after validation");
                     interval.Text = "7";
+                    var errorText = (TextBlock)settings.FindName("ErrorText");
+                    minutes.Text = "0";
+                    InvokeButton(save);
+                    await Until(() => errorText.Text.Contains("重复间隔"));
+                    Check(controller.Settings.ReminderIntervalMinutes == 15, "Invalid interval does not modify active settings");
+                    minutes.Text = "6";
+                    repeats.Text = "100";
+                    InvokeButton(save);
+                    await Until(() => errorText.Text.Contains("最多重复次数"));
+                    Check(controller.Settings.MaxReminderRepeats == 3, "Invalid repeat limit keeps the prior value");
+                    repeats.Text = "2";
                     ((CheckBox)settings.FindName("SilentStart")).IsChecked = true;
                     ((CheckBox)settings.FindName("NotifyBanked")).IsChecked = false;
                     InvokeButton(save);
@@ -123,6 +146,8 @@ internal static class Program
             Check(saved == true && controller.Settings.CheckIntervalMinutes == 7, "Valid settings persist and close the modal");
             Check(controller.Settings.SilentStart, "Saving settings checkbox enables silent startup");
             var savedSettings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(await File.ReadAllTextAsync(Path.Combine(temp, "settings.json")))!;
+            Check(savedSettings.EnableRepeatReminder && savedSettings.ReminderIntervalMinutes == 6 && savedSettings.MaxReminderRepeats == 2,
+                "Custom reminder interval and count persist");
             Check(!savedSettings.NotifyBanked && savedSettings.NotifyGlobal && savedSettings.NotifyCombined &&
                 savedSettings.NotifyScheduled && savedSettings.NotifyRollout, "Category preferences persist independently");
             await controller.Monitor.PauseAsync();

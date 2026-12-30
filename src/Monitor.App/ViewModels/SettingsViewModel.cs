@@ -16,6 +16,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         intervalText = settings.CheckIntervalMinutes.ToString(CultureInfo.InvariantCulture);
         timeoutText = settings.RequestTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
         autoCloseText = settings.AutoCloseNotificationSeconds.ToString(CultureInfo.InvariantCulture);
+        enableRepeatReminder = settings.EnableRepeatReminder;
+        reminderIntervalText = settings.ReminderIntervalMinutes.ToString(CultureInfo.InvariantCulture);
+        maxRepeatsText = settings.MaxReminderRepeats.ToString(CultureInfo.InvariantCulture);
         autoStartMonitoring = settings.AutoStartMonitoring;
         silentStart = settings.SilentStart;
         startWithWindows = settings.StartWithWindows;
@@ -40,6 +43,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private string intervalText;
     private string timeoutText;
     private string autoCloseText;
+    private bool enableRepeatReminder;
+    private string reminderIntervalText;
+    private string maxRepeatsText;
     private bool autoStartMonitoring;
     private bool silentStart;
     private bool startWithWindows;
@@ -78,7 +84,38 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public string AutoCloseText
     {
         get => autoCloseText;
-        set => SetProperty(ref autoCloseText, value);
+        set
+        {
+            SetProperty(ref autoCloseText, value);
+            OnPropertyChanged(nameof(CanEnableRepeat));
+            OnPropertyChanged(nameof(CanEditRepeat));
+        }
+    }
+
+    public bool EnableRepeatReminder
+    {
+        get => enableRepeatReminder;
+        set
+        {
+            SetProperty(ref enableRepeatReminder, value);
+            OnPropertyChanged(nameof(CanEditRepeat));
+        }
+    }
+
+    public bool CanEnableRepeat => EnableNotification &&
+        int.TryParse(AutoCloseText, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) && seconds > 0;
+    public bool CanEditRepeat => CanEnableRepeat && EnableRepeatReminder;
+
+    public string ReminderIntervalText
+    {
+        get => reminderIntervalText;
+        set => SetProperty(ref reminderIntervalText, value);
+    }
+
+    public string MaxRepeatsText
+    {
+        get => maxRepeatsText;
+        set => SetProperty(ref maxRepeatsText, value);
     }
 
     public bool AutoStartMonitoring
@@ -108,7 +145,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public bool EnableNotification
     {
         get => enableNotification;
-        set => SetProperty(ref enableNotification, value);
+        set
+        {
+            SetProperty(ref enableNotification, value);
+            OnPropertyChanged(nameof(CanEnableRepeat));
+            OnPropertyChanged(nameof(CanEditRepeat));
+        }
     }
 
     public bool NotifyGlobal
@@ -229,6 +271,14 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             CheckIntervalMinutes = ParseNumber(IntervalText, nameof(IntervalText), "检查间隔", AppSettings.MinimumCheckIntervalMinutes, AppSettings.MaximumCheckIntervalMinutes),
             RequestTimeoutSeconds = ParseNumber(TimeoutText, nameof(TimeoutText), "请求超时", AppSettings.MinimumRequestTimeoutSeconds, AppSettings.MaximumRequestTimeoutSeconds),
             AutoCloseNotificationSeconds = ParseNumber(AutoCloseText, nameof(AutoCloseText), "自动关闭", AppSettings.MinimumAutoCloseNotificationSeconds, AppSettings.MaximumAutoCloseNotificationSeconds),
+            EnableRepeatReminder = EnableRepeatReminder,
+            // 禁用的输入框可能留有未完成的草稿，保存时沿用上次有效值。
+            ReminderIntervalMinutes = CanEditRepeat
+                ? ParseNumber(ReminderIntervalText, nameof(ReminderIntervalText), "重复间隔", AppSettings.MinimumReminderIntervalMinutes, AppSettings.MaximumReminderIntervalMinutes)
+                : controller.Settings.ReminderIntervalMinutes,
+            MaxReminderRepeats = CanEditRepeat
+                ? ParseNumber(MaxRepeatsText, nameof(MaxRepeatsText), "最多重复次数", AppSettings.MinimumReminderRepeats, AppSettings.MaximumReminderRepeats)
+                : controller.Settings.MaxReminderRepeats,
             ApiBaseUrl = ApiBaseUrl.Trim().TrimEnd('/'),
             AutoStartMonitoring = AutoStartMonitoring,
             SilentStart = SilentStart,

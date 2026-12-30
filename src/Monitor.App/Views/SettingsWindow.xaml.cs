@@ -38,6 +38,8 @@ public partial class SettingsWindow : Window
             nameof(SettingsViewModel.IntervalText) => Interval,
             nameof(SettingsViewModel.TimeoutText) => TimeoutSeconds,
             nameof(SettingsViewModel.AutoCloseText) => AutoClose,
+            nameof(SettingsViewModel.ReminderIntervalText) => ReminderInterval,
+            nameof(SettingsViewModel.MaxRepeatsText) => MaxRepeats,
             _ => ApiUrl
         };
         field.Focus();
