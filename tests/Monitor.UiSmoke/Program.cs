@@ -248,6 +248,7 @@ internal static class Program
             await VerifyRecoveryFeedbackAsync(Path.Combine(temp, "recovery-feedback"));
             await NotificationReminderTests.RunAsync(Path.Combine(temp, "notification-reminder"), Path.Combine(output, "notification-reminder.png"), Check);
             await UsageSettingsTests.RunAsync();
+            await VerifyStatisticsAsync(Path.Combine(temp, "statistics"), output);
             await VerifySignalsAsync(Path.Combine(temp, "signals"), output);
             if (extended)
                 await ExtendedAsync(output, temp);
@@ -262,6 +263,118 @@ internal static class Program
                 Directory.Delete(temp, true);
         }
     }
+    private static async Task VerifyStatisticsAsync(string directory, string output)
+    {
+        var day = ResetStatistics.Beijing(DateTimeOffset.UtcNow).Date.AddDays(-1);
+        string Stamp(int days, int hour, int minute = 0)
+        {
+            return new DateTimeOffset(day.AddDays(days).AddHours(hour).AddMinutes(minute), TimeSpan.FromHours(8))
+                .UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ");
+        }
+
+        var pages = new System.Collections.Generic.Queue<string>();
+        pages.Enqueue($$$"""
+            {"ok":true,"data":{"page":1,"hasNext":true,"items":[
+              {"id":"manual:1","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(0,7,32)}}}","relatedRecordIds":["a"]},
+              {"id":"2","kind":"reset_completed","resetType":"banked","effectiveAt":"{{{Stamp(-3,12)}}}"},
+              {"id":"3","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-6,8)}}}"},
+              {"id":"4","kind":"reset_completed","resetType":"global_and_banked","effectiveAt":"{{{Stamp(-14,9)}}}"}
+            ]}}
+            """);
+        pages.Enqueue($$$"""
+            {"ok":true,"data":{"page":2,"hasNext":false,"items":[
+              {"id":"5","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-20,11)}}}"},
+              {"id":"6","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-43,8)}}}"},
+              {"id":"7","kind":"reset_completed","resetType":"global_and_banked","effectiveAt":"{{{Stamp(-50,10)}}}"}
+            ]}}
+            """);
+        pages.Enqueue($$$"""
+            {"ok":true,"data":{"page":1,"hasNext":false,"items":[
+              {"id":"a","kind":"reset_scheduled","resetType":"global","scheduleState":"fulfilled","effectiveAt":"{{{Stamp(0,8)}}}",
+               "announcedAt":"{{{Stamp(-1,21,3)}}}","completedAt":"{{{Stamp(0,8,57)}}}","author":{"displayName":"示例发布者"},
+               "source":{"handle":"example","url":"https://x.com/example/status/12345"},
+               "text":"The reset is scheduled for tomorrow.","translatedText":"我们计划明天进行一次额度重置。"},
+              {"id":"b","kind":"reset_scheduled","resetType":"global","scheduleState":"pending","effectiveAt":"{{{Stamp(0,16)}}}",
+               "announcedAt":"{{{Stamp(0,8,58)}}}","schedulePrecision":"date","scheduleWindow":{"startAt":"{{{Stamp(0,16)}}}","endAt":"{{{Stamp(1,16)}}}"},
+               "text":"We will reset again tomorrow.","translatedText":"我们明天会再重置一次。","author":{"displayName":"示例发布者"},
+               "source":{"handle":"example","url":"https://x.com/example/status/67890"}}
+            ]}}
+            """);
+        using var client = new HttpClient(new Handler(() => pages.Count > 0
+            ? new HttpResponseMessage { Content = new StringContent(pages.Dequeue()) }
+            : new HttpResponseMessage(HttpStatusCode.BadGateway)));
+        await using var controller = await AppController.CreateAsync(directory, client);
+        var window = new StatisticsWindow(controller);
+        var model = (StatisticsViewModel)window.DataContext;
+        window.Show();
+        await Until(() => !model.IsBusy);
+        Check(model.Data is { ResetCount: 6, CardCount: 3 } && model.Days.Length == 42 &&
+            model.SelectedDay is { HasReset: true, HasSchedule: true } && controller.Monitor.Status.Latest is null,
+            "Statistics collects paged records without changing monitoring state");
+        Check(model.Details.Length == 2 && model.Details[0].IsRelated && model.Details[0].Post.HasOriginal &&
+            model.Details[0].Timing.Contains("08:57") && model.Details[1].Timing.Contains("16:00"),
+            "Day detail shows verified time, linked original and Beijing schedule window");
+        await Render(window, Path.Combine(output, "statistics.png"));
+        var calendar = (ListBox)window.FindName("CalendarDays");
+        var another = model.Days.First(d => d.Enabled && d.Date != model.SelectedDay!.Date);
+        calendar.SetCurrentValue(ListBox.SelectedItemProperty, another);
+        Check(model.SelectedDay == another && model.Details.Length == another.Entries.Length, "Selecting a calendar cell reloads the daily details");
+        model.PreviousCommand.Execute(null);
+        Check(model.NextCommand.CanExecute(null), "Calendar navigates to the previous month");
+        model.LastCardCommand.Execute(null);
+        Check(model.SelectedDay!.HasCard && model.Details.Single().Title.Contains("重置卡"), "Last card opens its own day");
+        model.TodayCommand.Execute(null);
+        Check(model.SelectedDay.IsToday && model.IsEmpty, "Today shows an empty day without carrying over old posts");
+        model.LastResetCommand.Execute(null);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
+        await Render(window, Path.Combine(output, "statistics-small.png"));
+        var previous = model.Data;
+        model.RefreshCommand.Execute(null);
+        await Until(() => model.HasError);
+        Check(model.Data == previous && model.Status.Contains("保留"), "Refresh failure keeps the last complete statistics");
+        window.Close();
+        var cached = new StatisticsWindow(controller);
+        cached.Show();
+        Check(cached.DataContext is StatisticsViewModel { IsBusy: false, HasError: false } reused && reused.Data == previous,
+            "Reopening statistics reuses the completed snapshot");
+        cached.Close();
+
+        var completed = """
+            {"ok":true,"data":{"page":1,"hasNext":false,"items":[
+              {"id":"manual","kind":"reset_completed","resetType":"global","effectiveAt":"2001-01-01T00:00:00Z"}
+            ]}}
+            """;
+        var requests = 0;
+        using var partialClient = new HttpClient(new Handler(() => ++requests == 1
+            ? new HttpResponseMessage { Content = new StringContent(completed) }
+            : new HttpResponseMessage(HttpStatusCode.BadGateway)));
+        await using var partialController = await AppController.CreateAsync(Path.Combine(directory, "partial"), partialClient);
+        var partial = new StatisticsWindow(partialController);
+        partial.Show();
+        var partialModel = (StatisticsViewModel)partial.DataContext;
+        await Until(() => partialModel.HasError);
+        Check(partialModel.Data?.LastReset?.Year == 2001 && partialModel.Status.Contains("预告暂不可用"),
+            "An unavailable schedule feed still allows a complete count of actual resets");
+        partial.Close();
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var slowClient = new HttpClient(new AsyncHandler(async token =>
+        {
+            started.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return new HttpResponseMessage();
+        }));
+        await using var slowController = await AppController.CreateAsync(Path.Combine(directory, "slow"), slowClient);
+        var closing = new StatisticsWindow(slowController);
+        closing.Show();
+        var loading = (StatisticsViewModel)closing.DataContext;
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        closing.Close();
+        await Until(() => !loading.IsBusy);
+        Check(loading.Data is null && !loading.RefreshCommand.CanExecute(null), "Closing statistics cancels the in-flight page without showing zero counts");
+    }
+
     private static async Task VerifySignalsAsync(string directory, string output)
     {
         const string page = """

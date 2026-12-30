@@ -18,7 +18,12 @@ public sealed class ApiService(HttpClient client, Uri baseUri, TimeSpan timeout)
         return GetRecordsAsync(page, cancellationToken);
     }
 
-    private async Task<RecordPage> GetRecordsAsync(int? page, CancellationToken cancellationToken)
+    internal Task<RecordPage> GetStatisticsPageAsync(int page, bool schedules, CancellationToken cancellationToken)
+    {
+        return GetRecordsAsync(page, cancellationToken, schedules ? "reset_scheduled" : "reset_completed");
+    }
+
+    private async Task<RecordPage> GetRecordsAsync(int? page, CancellationToken cancellationToken, string kind = "all")
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -27,7 +32,7 @@ public sealed class ApiService(HttpClient client, Uri baseUri, TimeSpan timeout)
         {
             // 保留旧的单条查询契约。轮询一次取得预告和完成记录，避免置顶排期遮住新完成事件。
             var path = page is null ? "/records/latest?kind=reset_completed"
-                : $"/records?kind=all&page={page}&pageSize=10&lang=zh-CN";
+                : $"/records?kind={kind}&page={page}&pageSize=10&lang=zh-CN";
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUri.AbsoluteUri.TrimEnd('/') + path));
             request.Headers.Accept.ParseAdd("application/json");
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);

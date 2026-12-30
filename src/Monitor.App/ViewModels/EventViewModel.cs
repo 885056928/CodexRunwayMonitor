@@ -20,14 +20,7 @@ public sealed class EventViewModel : INotifyPropertyChanged
     private readonly TimeProvider clock;
     public ResetEvent Item { get; }
     public string Title => Describe(Item);
-    public Brush Accent => SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Item.IsSchedule
-        ? ScheduleAccent : Item.ResetType switch
-        {
-            "global" => Brushes.SeaGreen,
-            "banked" => Brushes.DarkOrchid,
-            "global_and_banked" => Brushes.RoyalBlue,
-            _ => Brushes.SlateGray
-        };
+    public Brush Accent => AccentFor(Item);
     public string TimeText => Item.IsSchedule ? ScheduleTime(Item) : Item.EffectiveAt.HasValue ? Display.Time(Item.EffectiveAt) : "未知";
     public string TimeLabel => Item.IsSchedule ? Item.IsDeadline ? "预计最晚" : "预计时间" :
         Item.ResetType == "banked" ? "发放时间" : "实际时间";
@@ -58,6 +51,18 @@ public sealed class EventViewModel : INotifyPropertyChanged
     #endregion
 
     #region 方法
+
+    internal static Brush AccentFor(ResetEvent item)
+    {
+        return SystemParameters.HighContrast ? SystemColors.WindowTextBrush : item.IsSchedule
+            ? ScheduleAccent : item.ResetType switch
+            {
+                "global" => Brushes.SeaGreen,
+                "banked" => Brushes.DarkOrchid,
+                "global_and_banked" => Brushes.RoyalBlue,
+                _ => Brushes.SlateGray
+            };
+    }
 
     public static string Describe(ResetEvent item)
     {

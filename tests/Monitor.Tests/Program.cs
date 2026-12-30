@@ -292,6 +292,76 @@ tests.Add(("Closing history cancels its HTTP call and releases the gate for poll
     await Until(() => service.Status.LastSuccess.HasValue);
     Check(service.Status.Latest?.Id == "2098685367058612394" && !service.Status.Error);
 }));
+tests.Add(("Statistics uses 90 Beijing dates, distinguishes cards and ignores announcements without an actual time", () =>
+{
+    var start = new DateTimeOffset(2026, 10, 2, 0, 0, 0, TimeSpan.FromHours(8));
+    var now = start.AddDays(89).AddHours(12);
+    var first = Event("first") with { EffectiveAt = start.ToUniversalTime() };
+    var combined = Event("both") with { EffectiveAt = now, ResetType = "global_and_banked" };
+    var statistics = new ResetStatistics([
+        first, combined,
+        Event("before") with { EffectiveAt = start.AddTicks(-1) },
+        Event("future") with { EffectiveAt = now.AddSeconds(1) },
+        Event("pending") with { Kind = "reset_scheduled", AnnouncedAt = now, EffectiveAt = now.AddDays(1) },
+        Event("missing") with { AnnouncedAt = now },
+        Event("card") with { ResetType = "banked", EffectiveAt = now.AddHours(-1) },
+        Event("duplicate") with { EffectiveAt = now }
+    ], now);
+    Check(statistics.Start == new DateOnly(2026, 10, 2) && statistics.Days[statistics.Start].Single().IsAutomatic);
+    Check(statistics.ResetCount == 2 && statistics.CardCount == 2 && statistics.LastReset == now && statistics.LastCard == now);
+    Check(statistics.Minimum == now - start && statistics.Maximum == statistics.Median && statistics.Median == now - start);
+    Check(statistics.Days[statistics.Today].Count() == 5);
+    return Task.CompletedTask;
+}));
+tests.Add(("Intervals include same-day resets, deduplicate signals and average the two middle durations", () =>
+{
+    var end = new DateTimeOffset(2026, 12, 30, 16, 0, 0, TimeSpan.Zero);
+    var recent = Event("recent") with
+    {
+        EffectiveAt = end,
+        Raw = System.Text.Json.JsonSerializer.SerializeToElement(new { signalId = "stable" })
+    };
+    var statistics = new ResetStatistics([
+        recent, recent with { Id = "old-post", EffectiveAt = end.AddHours(-2) },
+        Event("one") with { EffectiveAt = end.AddHours(-9) },
+        Event("two") with { EffectiveAt = end.AddHours(-3) },
+        Event("three") with { EffectiveAt = end.AddHours(-10) },
+        Event("four") with { EffectiveAt = end.AddHours(-18) },
+        Event("card") with { EffectiveAt = end.AddHours(-1), ResetType = "banked" }
+    ], end);
+    Check(statistics.ResetCount == 5 && statistics.Minimum == TimeSpan.FromHours(1) &&
+        statistics.Maximum == TimeSpan.FromHours(8) && statistics.Median == TimeSpan.FromHours(4.5));
+    Check(statistics.LastCard == end.AddHours(-1) && statistics.Today == new DateOnly(2026, 12, 31));
+    return Task.CompletedTask;
+}));
+tests.Add(("Last actual time can precede the window, missing intervals stay unknown", () =>
+{
+    var now = DateTimeOffset.UtcNow;
+    var statistics = new ResetStatistics([Event("old") with { EffectiveAt = now.AddDays(-100) }], now);
+    Check(statistics.LastReset == now.AddDays(-100) && statistics.LastCard is null && statistics.ResetCount == 0);
+    Check(statistics.Minimum is null && statistics.Maximum is null && statistics.Median is null);
+    var empty = new ResetStatistics([], now);
+    Check(empty.LastReset is null && empty.CardCount == 0 && !empty.Days.Any());
+    return Task.CompletedTask;
+}));
+tests.Add(("Statistics queries both feeds and preserves the polling allowance", async () =>
+{
+    var queries = new List<string>();
+    using var http = new HttpClient(new FakeHandler((request, _) =>
+    {
+        queries.Add(request.RequestUri!.Query);
+        return Task.FromResult(new HttpResponseMessage { Content = new StringContent(feed) });
+    }));
+    var ledger = new RequestLedger { Requests = Enumerable.Repeat(DateTimeOffset.UtcNow, 46).ToList() };
+    await using var service = Service(http, initial: ledger);
+    await service.GetStatisticsPageAsync(1, false, default);
+    await service.GetStatisticsPageAsync(1, true, default);
+    await Throws<ApiException>(() => service.GetStatisticsPageAsync(1, true, default));
+    Check(queries.Count == 2 && queries[0].Contains("kind=reset_completed") &&
+        queries[1].Contains("kind=reset_scheduled") && queries.All(query => query.Contains("lang=zh-CN")));
+    await service.CheckAsync();
+    Check(queries.Count == 3 && service.Status.LastSuccess.HasValue);
+}));
 var failures = 0;
 if (args.Contains("--live")) tests.Add(("Live official API via C# HttpClient", async () =>
 {

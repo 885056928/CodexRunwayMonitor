@@ -25,14 +25,17 @@
         <Border DockPanel.Dock="Top" Style="{StaticResource Header}">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource Quiet}" Tag="&#xE81C;" Command="{Binding HistoryCommand}" Content="历史记录" />
-                    <Button Style="{StaticResource Quiet}" Tag="&#xE838;" Command="{Binding LogsCommand}" Content="查看日志" />
+                    <Button Style="{StaticResource Quiet}" Padding="7,6" Tag="&#xE9D2;" Command="{Binding StatisticsCommand}" Content="重置统计" />
+                    <Button Style="{StaticResource Quiet}" Padding="7,6" Tag="&#xE81C;" Command="{Binding HistoryCommand}" Content="历史记录" />
+                    <Button Style="{StaticResource Quiet}" Padding="7,6" Tag="&#xE838;" Command="{Binding LogsCommand}" Content="查看日志" />
                     <Button Margin="8,0,0,0" Tag="&#xE713;" Command="{Binding SettingsCommand}" Content="打开设置" />
                 </StackPanel>
                 <Image Width="42" Height="42" Margin="0,0,12,0" Source="../Resources/AppIcon.png"
                        RenderOptions.BitmapScalingMode="HighQuality" />
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="CodexRunway" FontFamily="Segoe UI" FontSize="21" FontWeight="Bold" />
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,0,6,0">
+                        <TextBlock Text="CodexRunway" FontFamily="Segoe UI" FontSize="21" FontWeight="Bold" />
+                    </Viewbox>
                     <TextBlock Text="额度重置监控" Style="{StaticResource Muted}" />
                 </StackPanel>
             </DockPanel>

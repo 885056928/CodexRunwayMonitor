@@ -15,6 +15,7 @@ public sealed class TrayService : IDisposable
         Add("立即检查", controller.ViewModel.CheckCommand);
         Add("开始监控", controller.ViewModel.StartCommand);
         Add("暂停监控", controller.ViewModel.PauseCommand);
+        Add("重置统计", controller.ViewModel.StatisticsCommand);
         Add("历史记录", controller.ViewModel.HistoryCommand);
         Add("打开设置", controller.ViewModel.SettingsCommand);
         Add("打开日志目录", controller.ViewModel.LogsCommand);

@@ -18,6 +18,9 @@ public sealed record ResetEvent(string Id, string Kind, string ResetType, DateTi
     [JsonIgnore] public DateTimeOffset? WindowEnd => ReadTime(Field(Raw, "scheduleWindow"), "endAt");
     [JsonIgnore] public bool DateOnly => ReadString(Raw, "schedulePrecision") == "date";
     [JsonIgnore] public bool IsDeadline => ReadString(Raw, "scheduleConstraint") == "deadline";
+    [JsonIgnore] public DateTimeOffset? CompletedAt => ReadTime(Raw, "completedAt");
+    [JsonIgnore] public string? CompletionRecordId => ReadString(Raw, "completionRecordId");
+    [JsonIgnore] public string? AuthorName => ReadString(Field(Raw, "author"), "displayName");
     [JsonIgnore] public string? SourceUrl => ReadString(Field(Raw, "source"), "url");
     [JsonIgnore] public string? SourceHandle => ReadString(Field(Raw, "source"), "handle");
     [JsonIgnore] public string? SourceOrigin => ReadString(Field(Raw, "source"), "origin");

@@ -199,7 +199,18 @@ public sealed class MonitoringService : IAsyncDisposable
     }
 
     // 翻页共用同一请求锁、滚动额度与冷却记录，历史结果不进入监控基线或通知队列。
-    public async Task<RecordPage> GetHistoryAsync(int page, CancellationToken ct)
+    public Task<RecordPage> GetHistoryAsync(int page, CancellationToken ct)
+    {
+        return ReadPageAsync(page, null, ct);
+    }
+
+    public Task<RecordPage> GetStatisticsPageAsync(int page, bool schedules, CancellationToken ct)
+    {
+        // 综合列表省略已兑现的预告。分别读取两类记录，保留核实时间和关联原帖。
+        return ReadPageAsync(page, schedules, ct);
+    }
+
+    private async Task<RecordPage> ReadPageAsync(int page, bool? schedules, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -211,12 +222,25 @@ public sealed class MonitoringService : IAsyncDisposable
             {
                 activeRequest = request;
             }
+            // 统计会连续翻页，按当前轮询频率预留一小时的自动检查额度。
+            if (schedules.HasValue)
+            {
+                var cutoff = clock.GetUtcNow() - RequestWindow;
+                var reserve = (int)Math.Ceiling(RequestWindow.TotalMinutes / settings.CheckIntervalMinutes);
+                if (ledger.Requests.Count(time => time > cutoff) >= AppSettings.RequestsPerHour - reserve)
+                {
+                    throw new ApiException("已为自动检查预留请求额度，请稍后再刷新统计。");
+                }
+            }
             var blocked = await ReserveRequestAsync(request.Token).ConfigureAwait(false);
             if (blocked.HasValue)
             {
                 throw new ApiException($"请求冷却中，请在 {blocked.Value.ToLocalTime():HH:mm:ss} 后重试");
             }
-            return await CreateApi().GetPageAsync(page, request.Token).ConfigureAwait(false);
+            var api = CreateApi();
+            return schedules.HasValue
+                ? await api.GetStatisticsPageAsync(page, schedules.Value, request.Token).ConfigureAwait(false)
+                : await api.GetPageAsync(page, request.Token).ConfigureAwait(false);
         }
         catch (ApiException error) when (error.StatusCode == 429)
         {

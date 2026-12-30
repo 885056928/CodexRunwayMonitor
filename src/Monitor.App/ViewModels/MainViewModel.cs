@@ -16,6 +16,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         StartCommand = new AsyncRelayCommand(ExecuteStartAsync, controller.ReportOperationError, CanExecuteStart);
         PauseCommand = new AsyncRelayCommand(ExecutePauseAsync, controller.ReportOperationError, CanExecutePause);
         SettingsCommand = new RelayCommand(ExecuteOpenSettings, CanInteract);
+        StatisticsCommand = new RelayCommand(ExecuteOpenStatistics, CanInteract);
         HistoryCommand = new RelayCommand(ExecuteOpenHistory, CanInteract);
         LogsCommand = new RelayCommand(ExecuteOpenLogs, CanInteract);
         ExitCommand = new AsyncRelayCommand(ExecuteExitAsync, controller.ReportOperationError, CanInteract);
@@ -65,6 +66,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public AsyncRelayCommand StartCommand { get; }
     public AsyncRelayCommand PauseCommand { get; }
     public RelayCommand SettingsCommand { get; }
+    public RelayCommand StatisticsCommand { get; }
     public RelayCommand HistoryCommand { get; }
     public RelayCommand LogsCommand { get; }
     public AsyncRelayCommand ExitCommand { get; }
@@ -91,6 +93,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         StartCommand.NotifyCanExecuteChanged();
         PauseCommand.NotifyCanExecuteChanged();
         SettingsCommand.NotifyCanExecuteChanged();
+        StatisticsCommand.NotifyCanExecuteChanged();
         HistoryCommand.NotifyCanExecuteChanged();
         LogsCommand.NotifyCanExecuteChanged();
         ExitCommand.NotifyCanExecuteChanged();
@@ -111,6 +114,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private Task ExecutePauseAsync() => controller.Monitor.PauseAsync();
     private Task ExecuteExitAsync() => controller.ExitAsync();
     private void ExecuteOpenSettings() => controller.OpenSettings();
+    private void ExecuteOpenStatistics()
+    {
+        controller.OpenStatistics();
+    }
+
     private void ExecuteOpenHistory()
     {
         controller.OpenHistory();

@@ -33,6 +33,8 @@ public sealed class AppController : IAsyncDisposable
     private MainWindow? main;
     private SettingsWindow? settingsWindow;
     private HistoryWindow? historyWindow;
+    private StatisticsWindow? statisticsWindow;
+    internal ResetStatistics? Statistics { get; set; }
     private RecordPage? displayedPage;
     private Task? disposalTask;
     private Task? exitTask;
@@ -175,6 +177,10 @@ public sealed class AppController : IAsyncDisposable
 
             throw;
         }
+        if (Settings.ApiBaseUrl != settings.ApiBaseUrl)
+        {
+            Statistics = null;
+        }
         Settings = settings; Log.Enabled = settings.EnableLogging;
         notifications?.ApplySettings();
         await Monitor.UpdateSettingsAsync(settings);
@@ -247,6 +253,33 @@ public sealed class AppController : IAsyncDisposable
         }
     }
 
+    public void OpenStatistics()
+    {
+        if (Exiting || main is null)
+        {
+            return;
+        }
+        if (statisticsWindow is not null)
+        {
+            statisticsWindow.Activate();
+            return;
+        }
+        try
+        {
+            ShowMain();
+            statisticsWindow = new StatisticsWindow(this) { Owner = main };
+            statisticsWindow.ShowDialog();
+        }
+        catch (Exception error)
+        {
+            ReportOperationError(error);
+        }
+        finally
+        {
+            statisticsWindow = null;
+        }
+    }
+
     public void OpenLogs()
     {
         try
@@ -267,6 +300,7 @@ public sealed class AppController : IAsyncDisposable
     {
         Exiting = true;
         ViewModel.Apply(Monitor.Status, Settings);
+        statisticsWindow?.Close();
         historyWindow?.Close();
         await Monitor.DisposeAsync(); Monitor.StatusChanged -= OnStatusChanged;
         await usageReporter.DisposeAsync();
