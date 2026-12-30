@@ -227,7 +227,8 @@
                             <Grid>
                                 <TextBlock Style="{StaticResource Muted}" Text="近 90 天暂无公开记录" HorizontalAlignment="Center"
                                            VerticalAlignment="Center" Visibility="{Binding IsEmpty, Converter={StaticResource VisibleIf}}" />
-                                <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ScrollViewer x:Name="DetailsScroll" ScrollChanged="OnDetailsScrollChanged"
+                                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <ItemsControl x:Name="DetailsList" ItemsSource="{Binding Details}" Margin="0,0,6,0">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>

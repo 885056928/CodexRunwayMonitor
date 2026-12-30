@@ -309,7 +309,7 @@ internal static class Program
         pages.Enqueue($$$"""
             {"ok":true,"data":{"page":2,"hasNext":false,"items":[
               {"id":"5","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-20,11)}}}"},
-              {"id":"6","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-43,8)}}}"},
+              {"id":"6","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-43,8)}}}","text":"跨月滚动测试记录。\n第一段说明。\n第二段说明。\n第三段说明。\n已完成重置。"},
               {"id":"7","kind":"reset_completed","resetType":"global_and_banked","effectiveAt":"{{{Stamp(-50,10)}}}"},
               {"id":"boundary","kind":"reset_completed","resetType":"banked","effectiveAt":null,"announcedAt":"{{{Stamp(-88,0)}}}"},
               {"id":"outside","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-89,23,59)}}}"}
@@ -378,11 +378,18 @@ internal static class Program
             "An empty day keeps all records and the reading position and explains the missing match");
 
         model.LastCardCommand.Execute(null);
-        var correctDay = model.SelectedDay;
-        var another = model.Days.First(d => d.Enabled && d.Date != correctDay!.Date);
-        calendar.SetCurrentValue(ListBox.SelectedItemProperty, another);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         scroll.ScrollToTop();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.SelectedDay?.Date == timeline[0].Date && calendar.SelectedItem == model.SelectedDay &&
+            timeline[0].IsSelectedDate && timeline[1].IsSelectedDate && !reference.IsSelectedDate,
+            "Scrolling back to the top selects the newest date and highlights all its entries");
+        if (model.Days.All(d => !d.InMonth || d.Date != reference.Date))
+        {
+            model.PreviousCommand.Execute(null);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        }
+        var correctDay = model.Days.Single(d => d.Date == reference.Date);
         calendar.SetCurrentValue(ListBox.SelectedItemProperty, correctDay);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Check(model.SelectedDay == correctDay && scroll.VerticalOffset == offset && Math.Abs(target.TranslatePoint(new Point(), scroll).Y) < 2 &&
@@ -390,6 +397,38 @@ internal static class Program
             "Selecting a calendar cell scrolls to its record and preserves the entire expanded timeline");
         await Render(window, Path.Combine(output, "statistics-jump.png"));
 
+        // 滚到另一月的卡片中间，日历联动不能反向将卡片拉回顶部。
+        var earlier = timeline.Single(detail => detail.Post.Item.Id == "6");
+        var earlierCard = (FrameworkElement)list.ItemContainerGenerator.ContainerFromItem(earlier);
+        var readingOffset = earlierCard.TranslatePoint(new Point(), list).Y + 25;
+        scroll.ScrollToVerticalOffset(readingOffset);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.SelectedDay is { InMonth: true } selected && selected.Date == earlier.Date &&
+            calendar.SelectedItem == selected && model.Month == earlier.Date.ToString("yyyy 年 M 月") &&
+            earlier.IsSelectedDate && Math.Abs(scroll.VerticalOffset - readingOffset) < 2 && original.IsExpanded &&
+            model.Details == timeline, "Scrolling across months selects the visible date without snapping back");
+        var sameMonth = model.Days;
+        scroll.ScrollToVerticalOffset(readingOffset + 10);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.Days == sameMonth && Math.Abs(scroll.VerticalOffset - readingOffset - 10) < 2,
+            "Reading within a card keeps the calendar and the exact scroll position");
+        scroll.ScrollToBottom();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.SelectedDay?.Date == timeline[^1].Date && calendar.SelectedItem == model.SelectedDay &&
+            timeline[^1].IsSelectedDate, "Scrolling to the end selects the oldest visible date");
+        scroll.ScrollToVerticalOffset(offset);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.SelectedDay?.Date == reference.Date && calendar.SelectedItem == model.SelectedDay &&
+            reference.IsSelectedDate, "Scrolling up restores the corresponding more recent month and day");
+
+        while (model.Days.All(d => !d.InMonth || d.Date != timeline[^2].Date) && model.PreviousCommand.CanExecute(null))
+        {
+            model.PreviousCommand.Execute(null);
+        }
+        calendar.SetCurrentValue(ListBox.SelectedItemProperty, model.Days.Single(d => d.Date == timeline[^2].Date));
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(timeline[^2].IsSelectedDate && !timeline[^1].IsSelectedDate && Math.Abs(scroll.VerticalOffset - scroll.ScrollableHeight) < 2,
+            "Calendar navigation near the bottom retains the explicitly chosen date");
         while (model.Days.All(d => !d.InMonth || d.Date != timeline[^1].Date) && model.PreviousCommand.CanExecute(null))
         {
             model.PreviousCommand.Execute(null);

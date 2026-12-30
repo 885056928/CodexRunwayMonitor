@@ -209,6 +209,22 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
         Notify(nameof(TimelineSummary));
     }
 
+    internal void SelectTimelineDate(DateOnly date)
+    {
+        if (SelectedDay?.Date == date)
+        {
+            return;
+        }
+
+        // 同月滚动时复用现有日历单元格，跨月才切换整页。
+        if (month.Year == date.Year && month.Month == date.Month)
+        {
+            SelectedDay = Days.Single(day => day.Date == date);
+            return;
+        }
+        SelectDate(date);
+    }
+
     private void SelectDate(DateOnly date, bool selectDay = true)
     {
         if (Data is null)
