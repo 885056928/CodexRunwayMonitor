@@ -268,7 +268,8 @@
                                                                 <TextBlock Text="{Binding Post.LinkError}" Style="{StaticResource Optional}" Foreground="{DynamicResource DangerBrush}" />
                                                                 <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,4,0,0" Padding="0,8,0,0"
                                                                         Visibility="{Binding Post.HasOriginal, Converter={StaticResource VisibleIf}}">
-                                                                    <Expander Header="英文原文" Foreground="{DynamicResource MutedBrush}" FontSize="13">
+                                                                    <Expander Header="英文原文" IsExpanded="{Binding IsOriginalExpanded, Mode=TwoWay}"
+                                                                              Foreground="{DynamicResource MutedBrush}" FontSize="13">
                                                                         <TextBlock Text="{Binding Post.Item.Text}" Margin="0,8,0,0" />
                                                                     </Expander>
                                                                 </Border>

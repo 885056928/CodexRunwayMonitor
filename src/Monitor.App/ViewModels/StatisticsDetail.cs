@@ -11,6 +11,8 @@ public sealed class StatisticsDetail : INotifyPropertyChanged
     {
         Date = date;
         var item = entry.Item;
+        // 与统计去重使用同一标识。完成记录可能借用预告原帖，不能用展示帖子的 ID 区分两张卡片。
+        Key = (item.Kind, item.SignalId ?? item.Id);
         Accent = EventViewModel.AccentFor(item);
         Title = item.ResetType switch
         {
@@ -76,6 +78,8 @@ public sealed class StatisticsDetail : INotifyPropertyChanged
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+    internal (string Kind, string Id) Key { get; }
+    public bool IsOriginalExpanded { get; set; }
     public DateOnly Date { get; }
     public Brush Accent { get; }
     public string Title { get; }

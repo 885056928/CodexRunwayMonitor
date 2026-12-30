@@ -10,6 +10,7 @@ public partial class StatisticsWindow : Window
         InitializeComponent();
         model = new StatisticsViewModel(controller);
         DataContext = model;
+        model.DetailsReplacing += SaveReadingPosition;
         model.PropertyChanged += OnChanged;
         Loaded += OnLoaded;
         Closed += OnClosed;
@@ -18,6 +19,7 @@ public partial class StatisticsWindow : Window
     private readonly StatisticsViewModel model;
     private bool updatingCalendar;
     private double? calendarOffset;
+    private (StatisticsDetail? Detail, double Top, double Offset)? readingPosition;
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -27,10 +29,52 @@ public partial class StatisticsWindow : Window
 
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (readingPosition is { } position)
+        {
+            // 新快照会先更新 SelectedDay，再替换列表。此时不能按日历重新跳到当天第一条。
+            if (e.PropertyName == nameof(StatisticsViewModel.IsBusy) && !model.IsBusy)
+            {
+                RestoreReadingPosition(position.Detail, position.Top, position.Offset);
+            }
+            return;
+        }
         if (!updatingCalendar && (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(StatisticsViewModel.SelectedDay)))
         {
             ScrollToSelectedDay();
         }
+    }
+
+    private void SaveReadingPosition(object? sender, EventArgs e)
+    {
+        DetailsScroll.UpdateLayout();
+        calendarOffset = null;
+        var offset = DetailsScroll.VerticalOffset;
+        // 在顶部刷新时仍显示最新动态，向下阅读时跟随当前可见面积最大的记录。
+        var detail = FindMostVisibleDetail(out var top);
+        readingPosition = (offset > 0 ? detail : null, top, offset);
+    }
+
+    private void RestoreReadingPosition(StatisticsDetail? previous, double top, double offset)
+    {
+        try
+        {
+            // 原文展开后才能测量新位置。上方新增记录时补偿高度差，记录已移除时沿用原滚动距离。
+            DetailsScroll.UpdateLayout();
+            var current = previous is null ? null : model.Details.FirstOrDefault(detail => detail.Key == previous.Key);
+            if (current is not null && DetailsList.ItemContainerGenerator.ContainerFromItem(current) is FrameworkElement card)
+            {
+                offset += card.TranslatePoint(new Point(), DetailsList).Y - top;
+            }
+            DetailsScroll.ScrollToVerticalOffset(Math.Clamp(offset, 0, DetailsScroll.ScrollableHeight));
+            DetailsScroll.UpdateLayout();
+        }
+        finally
+        {
+            readingPosition = null;
+        }
+
+        // 刷新前后尺寸和位置完全相同时不会收到 ScrollChanged，仍需按可见记录校准日历。
+        SyncCalendar();
     }
 
     private void OnCalendarMouseDown(object sender, MouseButtonEventArgs e)
@@ -64,7 +108,7 @@ public partial class StatisticsWindow : Window
 
     private void OnDetailsScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (e.OriginalSource != DetailsScroll || DetailsList.ItemsSource != model.Details || model.IsEmpty)
+        if (readingPosition.HasValue || e.OriginalSource != DetailsScroll || DetailsList.ItemsSource != model.Details || model.IsEmpty)
         {
             return;
         }
@@ -85,8 +129,12 @@ public partial class StatisticsWindow : Window
         }
 
         // 展开、收起原文或调整窗口后，内容或可视区尺寸会变化，即使滚动位置没动也要按新布局重算。
-        var viewport = new Rect(e.HorizontalOffset, e.VerticalOffset, e.ViewportWidth, e.ViewportHeight);
-        var detail = FindMostVisibleDetail(viewport);
+        SyncCalendar();
+    }
+
+    private void SyncCalendar()
+    {
+        var detail = FindMostVisibleDetail(out _);
         if (detail is null || detail.IsSelectedDate)
         {
             return;
@@ -104,8 +152,11 @@ public partial class StatisticsWindow : Window
         }
     }
 
-    private StatisticsDetail? FindMostVisibleDetail(Rect viewport)
+    private StatisticsDetail? FindMostVisibleDetail(out double top)
     {
+        top = 0;
+        var viewport = new Rect(DetailsScroll.HorizontalOffset, DetailsScroll.VerticalOffset,
+            DetailsScroll.ViewportWidth, DetailsScroll.ViewportHeight);
         StatisticsDetail? best = null;
         var largestArea = 0d;
         for (var i = 0; i < model.Details.Length; i++)
@@ -133,6 +184,7 @@ public partial class StatisticsWindow : Window
             if (area > largestArea || (area == largestArea && detail.IsSelectedDate))
             {
                 best = detail;
+                top = bounds.Top;
                 largestArea = area;
             }
         }
@@ -141,6 +193,7 @@ public partial class StatisticsWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        model.DetailsReplacing -= SaveReadingPosition;
         model.PropertyChanged -= OnChanged;
         model.Dispose();
     }

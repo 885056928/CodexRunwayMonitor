@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -321,12 +322,13 @@ internal static class Program
                "announcedAt":"{{{Stamp(-1,21,3)}}}","completedAt":"{{{Stamp(0,8,57)}}}","author":{"displayName":"示例发布者"},
                "source":{"handle":"example","url":"https://x.com/example/status/12345"},
                "text":"The reset is scheduled for tomorrow.","translatedText":"我们计划明天进行一次额度重置。"},
-              {"id":"b","kind":"reset_scheduled","resetType":"global","scheduleState":"pending","effectiveAt":"{{{Stamp(0,16)}}}",
+              {"id":"b","signalId":"upcoming","kind":"reset_scheduled","resetType":"global","scheduleState":"pending","effectiveAt":"{{{Stamp(0,16)}}}",
                "announcedAt":"{{{Stamp(0,8,58)}}}","schedulePrecision":"date","scheduleWindow":{"startAt":"{{{Stamp(0,16)}}}","endAt":"{{{Stamp(1,16)}}}"},
                "text":"We will reset again tomorrow.","translatedText":"我们明天会再重置一次。","author":{"displayName":"示例发布者"},
                "source":{"handle":"example","url":"https://x.com/example/status/67890"}}
             ]}}
             """);
+        var initialPages = pages.ToArray();
         using var client = new HttpClient(new Handler(() => pages.Count > 0
             ? new HttpResponseMessage { Content = new StringContent(pages.Dequeue()) }
             : new HttpResponseMessage(HttpStatusCode.BadGateway)));
@@ -480,10 +482,16 @@ internal static class Program
         window.Width = window.MinWidth;
         window.Height = window.MinHeight;
         await Render(window, Path.Combine(output, "statistics-small.png"));
+        await VerifyStatisticsRefreshAsync(model, scroll, list, calendar, pages, initialPages, Stamp(1, 0));
         var previous = model.Data;
+        var previousOffset = scroll.VerticalOffset;
+        var previousSelection = model.SelectedDay;
         model.RefreshCommand.Execute(null);
         await Until(() => model.HasError);
         Check(model.Data == previous && model.Status.Contains("保留"), "Refresh failure keeps the last complete statistics");
+        Check(scroll.VerticalOffset == previousOffset && previousOffset > 0 && model.SelectedDay == previousSelection &&
+            Descendants<Expander>(list).Count(item => item.IsExpanded) == 2,
+            "Refresh failure keeps the reading position, selection and expanded originals");
         window.Close();
         var cached = new StatisticsWindow(controller);
         cached.Show();
@@ -524,6 +532,98 @@ internal static class Program
         closing.Close();
         await Until(() => !loading.IsBusy);
         Check(loading.Data is null && !loading.RefreshCommand.CanExecute(null), "Closing statistics cancels the in-flight page without showing zero counts");
+    }
+
+    private static async Task VerifyStatisticsRefreshAsync(StatisticsViewModel model, ScrollViewer scroll, ItemsControl list,
+        ListBox calendar, System.Collections.Generic.Queue<string> pages, string[] initialPages, string newRecordTime)
+    {
+        Expander OriginalAt(int index)
+        {
+            var card = (FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(index);
+            return Descendants<Expander>(card).Single(item => item.IsVisible);
+        }
+
+        // 完成记录借用了另一张预告卡片的帖子，展开状态必须按记录独立保留。
+        OriginalAt(0).SetCurrentValue(Expander.IsExpandedProperty, true);
+        OriginalAt(1).SetCurrentValue(Expander.IsExpandedProperty, true);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var post = (FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(2);
+        var offset = post.TranslatePoint(new Point(), list).Y + 23;
+        scroll.ScrollToVerticalOffset(offset);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var date = model.Details[2].Date;
+        model.TodayCommand.Execute(null);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.SelectedDay!.IsToday && model.SelectedDay.Date != date && scroll.VerticalOffset == offset,
+            "An empty date leaves the post partially scrolled before refresh");
+
+        foreach (var page in initialPages)
+        {
+            pages.Enqueue(page);
+        }
+        var before = model.Data;
+        model.RefreshCommand.Execute(null);
+        await Until(() => !model.IsBusy);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(!model.HasError && before != model.Data && scroll.VerticalOffset == offset &&
+            model.SelectedDay?.Date == date && calendar.SelectedItem == model.SelectedDay,
+            "An unchanged refresh keeps the exact offset and selects the most visible record");
+        Check(OriginalAt(0).IsExpanded && OriginalAt(1).IsExpanded && !OriginalAt(2).IsExpanded,
+            "Refresh preserves independent originals even when a completion and schedule share a post");
+
+        // 在阅读位置上方插入记录，原预告更换来源帖子但保持同一信号。
+        var updated = JsonNode.Parse(initialPages[0])!;
+        updated["data"]!["items"]!.AsArray().Insert(0, new JsonObject
+        {
+            ["id"] = "newer",
+            ["kind"] = "reset_completed",
+            ["resetType"] = "global",
+            ["effectiveAt"] = newRecordTime
+        });
+        pages.Enqueue(updated.ToJsonString());
+        pages.Enqueue(initialPages[1]);
+        pages.Enqueue(initialPages[2].Replace("\"id\":\"b\"", "\"id\":\"replacement\""));
+        model.RefreshCommand.Execute(null);
+        await Until(() => !model.IsBusy);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var moved = (FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(3);
+        Check(!model.HasError && model.Details.Length == 11 && model.Details[0].Post.Item.Id == "newer" &&
+            model.Details[3].IsSelectedDate && model.SelectedDay?.Date == date && scroll.VerticalOffset > offset &&
+            Math.Abs(moved.TranslatePoint(new Point(), list).Y - scroll.VerticalOffset + 23) < 1,
+            "A new record above the viewport keeps the same post and intra-card reading position");
+        Check(model.Details[2].Post.Item.Id == "replacement" &&
+            OriginalAt(1).IsExpanded && OriginalAt(2).IsExpanded && !OriginalAt(3).IsExpanded,
+            "Expanded originals follow their records when indexes and source post IDs change");
+
+        // 在顶部刷新保持置顶，即使首条记录已经变化。
+        scroll.ScrollToTop();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        foreach (var page in initialPages)
+        {
+            pages.Enqueue(page);
+        }
+        model.RefreshCommand.Execute(null);
+        await Until(() => !model.IsBusy);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(!model.HasError && model.Details.Length == 10 && scroll.VerticalOffset == 0 &&
+            model.Details[0].IsSelectedDate && OriginalAt(0).IsExpanded && OriginalAt(1).IsExpanded,
+            "Refreshing at the top keeps the latest post visible and restores both originals");
+
+        // 末尾多条记录移出统计范围时，原偏移会超出新列表，用新的底部位置重新计算日历。
+        scroll.ScrollToBottom();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var oldEnd = scroll.VerticalOffset;
+        var oldDate = model.SelectedDay!.Date;
+        pages.Enqueue(initialPages[0]);
+        pages.Enqueue("""{"ok":true,"data":{"page":2,"hasNext":false,"items":[]}}""");
+        pages.Enqueue(initialPages[2]);
+        model.RefreshCommand.Execute(null);
+        await Until(() => !model.IsBusy);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(!model.HasError && model.Details.Length == 6 && model.SelectedDay?.Date != oldDate &&
+            model.Details.Any(detail => detail.IsSelectedDate) && calendar.SelectedItem == model.SelectedDay &&
+            scroll.VerticalOffset == scroll.ScrollableHeight && scroll.VerticalOffset < oldEnd,
+            "A shorter refresh clamps the offset and selects a remaining visible date");
     }
 
     private static async Task VerifyStatisticsLayoutAsync(StatisticsWindow window, StatisticsViewModel model,

@@ -73,6 +73,7 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
             SetSelectedDay(value);
         }
     }
+    internal event EventHandler? DetailsReplacing;
     public event PropertyChangedEventHandler? PropertyChanged;
 
     #endregion
@@ -179,13 +180,23 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
 
     private void Show(ResetStatistics statistics)
     {
-        Data = statistics;
-        // 只有统计快照更新才重建列表。选中日期只改变定位和高亮，保留完整时间线和原文展开状态。
-        Details = statistics.Days
+        var details = statistics.Days
             .Where(day => day.Key >= statistics.Start && day.Key <= statistics.Today)
             .OrderByDescending(day => day.Key)
             .SelectMany(day => day.Select(entry => new StatisticsDetail(entry, day.Key)))
             .ToArray();
+        if (Data is not null)
+        {
+            // 分页期间仍可阅读和展开原文，在成功替换前才接续用户最后的状态。
+            var expanded = Details.Where(detail => detail.IsOriginalExpanded).Select(detail => detail.Key).ToHashSet();
+            foreach (var detail in details)
+            {
+                detail.IsOriginalExpanded = detail.Post.HasOriginal && expanded.Contains(detail.Key);
+            }
+            DetailsReplacing?.Invoke(this, EventArgs.Empty);
+        }
+        Data = statistics;
+        Details = details;
         var selection = SelectedDay?.Date ?? Details.FirstOrDefault()?.Date ?? statistics.Today;
         Status = $"更新于 {statistics.AsOf:MM/dd HH:mm}　·　间隔按相邻两次自动重置计算，预告不计入次数";
         if (statistics.ReferenceResetCount + statistics.ReferenceCardCount > 0)
