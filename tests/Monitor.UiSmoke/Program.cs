@@ -57,7 +57,17 @@ internal static class Program
         Directory.CreateDirectory(output);
         var temp = Path.Combine(Path.GetTempPath(), "MonitorUiSmoke-" + Guid.NewGuid());
         string id = "smoke-baseline"; HttpStatusCode status = HttpStatusCode.OK;
-        var client = new HttpClient(new Handler(() => new HttpResponseMessage(status) { Content = new StringContent("{\"ok\":true,\"data\":{\"id\":\"" + id + "\",\"kind\":\"reset_completed\",\"resetType\":\"global\",\"effectiveAt\":null,\"announcedAt\":\"2026-09-12T08:09:17.000Z\",\"text\":\"测试来源说明：实际重置时间为空时，不使用公告时间代替。\"}}") }));
+        var client = new HttpClient(new Handler(() => new HttpResponseMessage(status)
+        {
+            Content = new StringContent($$"""
+                {"ok":true,"data":{"page":1,"hasNext":false,"items":[
+                {"id":"{{id}}","kind":"reset_completed","resetType":"global","effectiveAt":null,
+                 "announcedAt":"2026-09-12T08:09:17.000Z","text":"测试来源说明：实际重置时间为空时，不使用公告时间代替。"}
+                ]
+                }
+                }
+                """)
+        }));
         await using var controller = await AppController.CreateAsync(temp, client);
         try
         {
@@ -98,6 +108,7 @@ internal static class Program
                         "Settings actions stay in the minimum window after validation");
                     interval.Text = "7";
                     ((CheckBox)settings.FindName("SilentStart")).IsChecked = true;
+                    ((CheckBox)settings.FindName("NotifyBanked")).IsChecked = false;
                     InvokeButton(save);
                     settingsActions.SetResult();
                 }
@@ -111,6 +122,9 @@ internal static class Program
             await settingsActions.Task;
             Check(saved == true && controller.Settings.CheckIntervalMinutes == 7, "Valid settings persist and close the modal");
             Check(controller.Settings.SilentStart, "Saving settings checkbox enables silent startup");
+            var savedSettings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(await File.ReadAllTextAsync(Path.Combine(temp, "settings.json")))!;
+            Check(!savedSettings.NotifyBanked && savedSettings.NotifyGlobal && savedSettings.NotifyCombined &&
+                savedSettings.NotifyScheduled && savedSettings.NotifyRollout, "Category preferences persist independently");
             await controller.Monitor.PauseAsync();
             id = "smoke-new";
             await controller.Monitor.CheckAsync();
@@ -181,7 +195,7 @@ internal static class Program
             released.SetResult();
             await Task.WhenAll(firstExit, secondExit);
             Check(bothWait, "Repeated disposal waits for the same in-flight cancellation and log flush");
-            await using var silentController = await AppController.CreateAsync(Path.Combine(temp, "silent-start"), new HttpClient(new Handler(() => new HttpResponseMessage { Content = new StringContent("{\"ok\":true,\"data\":null}") })));
+            await using var silentController = await AppController.CreateAsync(Path.Combine(temp, "silent-start"), new HttpClient(new Handler(() => new HttpResponseMessage { Content = new StringContent("""{"ok":true,"data":{"page":1,"hasNext":false,"items":[]}}""") })));
             var silentSettings = new SettingsWindow(silentController);
             var silentOption = silentSettings.FindName("SilentStart") as CheckBox;
             Check(silentOption is not null, "Settings exposes silent startup option");
@@ -204,8 +218,8 @@ internal static class Program
             Check(!legacy.SilentStart, "Existing settings without SilentStart keep normal window startup");
             // 实际重置和公告分属两个时刻，避免界面误用公告时间。
             const string completed = """
-                {"ok":true,"data":{"id":"smoke-completed","kind":"reset_completed","resetType":"global",
-                "effectiveAt":"2026-09-12T08:00:00Z","announcedAt":"2026-09-12T08:09:17Z","text":"测试记录：已完成全局额度重置。"}}
+                {"ok":true,"data":{"page":1,"hasNext":false,"items":[{"id":"smoke-completed","kind":"reset_completed","resetType":"global",
+                "effectiveAt":"2026-09-12T08:00:00Z","announcedAt":"2026-09-12T08:09:17Z","text":"测试记录：已完成全局额度重置。"}]}}
                 """;
             await using var normalController = await AppController.CreateAsync(Path.Combine(temp, "normal-start"),
                 new HttpClient(new Handler(() => new HttpResponseMessage { Content = new StringContent(completed) })));
@@ -215,13 +229,13 @@ internal static class Program
             await normalController.StartAsync();
             Check(normalMain.IsVisible && !normalController.Monitor.Status.Running, "Disabled silent startup preserves visible paused startup preference");
             await Render(normalMain, Path.Combine(output, "main-paused.png"));
-            Check(((TextBlock)normalMain.FindName("LatestTime")).Text == "等待首次成功检查",
+            Check(((TextBlock)normalMain.FindName("EmptyEvent")).Text == "等待首次成功检查",
                 "Paused startup with no event is waiting for its first check");
             await normalController.Monitor.StartAsync();
             await Until(() => normalController.ViewModel.LocalNextCheck.HasValue && normalController.ViewModel.HasEvent);
             await Render(normalMain, Path.Combine(output, "main-completed.png"));
             var resetTime = new DateTimeOffset(2026, 9, 12, 8, 0, 0, TimeSpan.Zero);
-            Check(((TextBlock)normalMain.FindName("LatestTime")).Text == Display.Time(resetTime) &&
+            Check(((TextBlock)((EventCard)normalMain.FindName("LatestCard")).FindName("TimeText")).Text == Display.Time(resetTime) &&
                 normalController.ViewModel.Announcement == Display.Time(resetTime.AddMinutes(9).AddSeconds(17)),
                 "The event time and the later announcement are distinct in the monitor");
             await normalController.DisposeAsync();
@@ -234,6 +248,7 @@ internal static class Program
             await VerifyRecoveryFeedbackAsync(Path.Combine(temp, "recovery-feedback"));
             await NotificationReminderTests.RunAsync(Path.Combine(temp, "notification-reminder"), Path.Combine(output, "notification-reminder.png"), Check);
             await UsageSettingsTests.RunAsync();
+            await VerifySignalsAsync(Path.Combine(temp, "signals"), output);
             if (extended)
                 await ExtendedAsync(output, temp);
             if (startupRegistry)
@@ -247,6 +262,84 @@ internal static class Program
                 Directory.Delete(temp, true);
         }
     }
+    private static async Task VerifySignalsAsync(string directory, string output)
+    {
+        const string page = """
+            {"ok":true,"data":{"page":1,"hasNext":true,"items":[
+              {"id":"scheduled","kind":"reset_scheduled","resetType":"global","scheduleState":"pending",
+               "effectiveAt":"2026-09-15T01:00:00Z","announcedAt":"2026-09-15T00:00:00Z",
+               "text":"Scheduled reset.","translatedText":"预计一小时后进行全局重置。","scope":{"plans":["all"],"windows":["unknown"]}},
+              {"id":"card","kind":"reset_completed","resetType":"banked","effectiveAt":"2026-09-14T22:00:00Z",
+               "announcedAt":"2026-09-14T22:01:00Z","text":"A banked reset is now available.",
+               "translatedText":"本次发放一张重置卡，可在需要时使用。","confidence":0.96,
+               "scope":{"plans":["plus","pro","business"],"windows":["five_hour","weekly"]},
+               "source":{"origin":"x","handle":"example","url":"https://x.com/example/status/12345"}}
+            ]}}
+            """;
+        var response = page;
+        using var client = new HttpClient(new Handler(() => new HttpResponseMessage { Content = new StringContent(response) }));
+        await using var controller = await AppController.CreateAsync(directory, client);
+        await controller.Monitor.CheckAsync();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var model = controller.ViewModel;
+        var card = model.LatestEvent!;
+        Check(card.Title == "重置卡已发放" && card.HasSource && card.HasOriginal && card.Summary.Contains("重置卡") &&
+            card.Scope.Contains("Plus") && card.Scope.Contains("5 小时") && card.Scope.Contains("每周"), "Banked reset shows translation, original, source and scope");
+        var invalid = card.Item with
+        {
+            Raw = System.Text.Json.JsonSerializer.SerializeToElement(new { source = new { url = "file:///C:/test.exe" } })
+        };
+        Check(!new EventViewModel(invalid).OpenSourceCommand.CanExecute(null), "Local or untrusted source URLs cannot launch");
+        var clock = new TestClock();
+        var schedule = new EventViewModel(model.Upcoming.Single().Item, clock);
+        Check(schedule.Countdown.Contains("01:00:00"), "Schedule countdown uses the expected time");
+        var popup = new NotificationWindow(schedule.Item, 0, Console.WriteLine, clock);
+        popup.Show();
+        await Render(popup, Path.Combine(output, "schedule.png"));
+        popup.Close();
+        clock.Advance(TimeSpan.FromHours(1));
+        schedule.UpdateCountdown();
+        Check(schedule.Countdown.Contains("等待确认") && !schedule.Title.Contains("已完成"), "A due schedule never confirms itself");
+        var windowed = new EventViewModel(schedule.Item with
+        {
+            Raw = System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                scheduleState = "pending",
+                schedulePrecision = "date",
+                scheduleWindow = new { startAt = "2026-09-15T00:00:00Z", endAt = "2026-09-15T23:59:59Z" }
+            })
+        }, clock);
+        Check(windowed.TimeText.Contains(" 至 ") && windowed.Countdown.Contains("进入预计时段"), "Date-only schedules retain the entire window");
+        var rolling = new EventViewModel(schedule.Item with
+        {
+            Raw = System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                scheduleState = "pending", rolloutAnnouncedAt = "2026-09-15T01:00:00Z"
+            })
+        }, clock);
+        Check(rolling.Title.Contains("正在发放") && rolling.Countdown.Contains("等待完成确认"), "Rollout is announced separately from completion");
+        var banked = new NotificationWindow(card.Item, 0, Console.WriteLine);
+        banked.Show();
+        await Render(banked, Path.Combine(output, "banked.png"));
+        banked.Close();
+        var history = new HistoryWindow(controller);
+        history.Show();
+        await Render(history, Path.Combine(output, "history.png"));
+        var viewModel = (HistoryViewModel)history.DataContext;
+        Check(viewModel.Items.Length == 2 && viewModel.NextCommand.CanExecute(null), "History opens from the cached snapshot");
+        response = """
+            {"ok":true,"data":{"page":2,"hasNext":false,"items":[
+              {"id":"old","kind":"reset_completed","resetType":"global_and_banked","effectiveAt":null}]}}
+            """;
+        await viewModel.NextCommand.ExecuteAsync();
+        Check(viewModel.Items.Single().Title == "全局重置＋重置卡已完成" && model.LatestEvent?.Item.Id == "card" &&
+            !viewModel.NextCommand.CanExecute(null), "Older combined reset does not replace latest or retrigger notifications");
+        response = page;
+        await viewModel.PreviousCommand.ExecuteAsync();
+        Check(viewModel.Items.Length == 2 && !viewModel.PreviousCommand.CanExecute(null), "History returns to page one");
+        history.Close();
+    }
+
     private sealed class Handler(Func<HttpResponseMessage> response) : HttpMessageHandler
     { protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(response()); }
     private sealed class AsyncHandler(Func<CancellationToken, Task<HttpResponseMessage>> response) : HttpMessageHandler
@@ -278,7 +371,7 @@ internal static class Program
             Interlocked.Increment(ref calls);
             entered.TrySetResult();
             await release.Task.WaitAsync(ct);
-            return new HttpResponseMessage { Content = new StringContent("{\"ok\":true,\"data\":null}") };
+            return new HttpResponseMessage { Content = new StringContent("""{"ok":true,"data":{"page":1,"hasNext":false,"items":[]}}""") };
         }));
         await using var controller = await AppController.CreateAsync(directory, client);
         var main = new MainWindow(controller);
@@ -298,7 +391,7 @@ internal static class Program
             await Until(() => controller.Monitor.Status.LastSuccess.HasValue && command.CanExecute(null));
             Check(calls == 1, "Check command becomes available again after completion");
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Check(((TextBlock)main.FindName("LatestTime")).Text == "暂无完成记录" && !((StackPanel)main.FindName("EventDetails")).IsVisible,
+            Check(((TextBlock)main.FindName("EmptyEvent")).Text == "暂无完成记录" && !((StackPanel)main.FindName("EventDetails")).IsVisible,
                 "A successful empty response differs from waiting for a first check and hides empty metadata");
         }
         finally
@@ -452,7 +545,7 @@ internal static class Program
                     throw;
                 }
             }
-            return new HttpResponseMessage { Content = new StringContent("{\"ok\":true,\"data\":null}") };
+            return new HttpResponseMessage { Content = new StringContent("""{"ok":true,"data":{"page":1,"hasNext":false,"items":[]}}""") };
         }));
         await using var controller = await AppController.CreateAsync(directory, client);
         try

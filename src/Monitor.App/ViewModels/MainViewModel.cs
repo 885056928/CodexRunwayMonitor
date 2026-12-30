@@ -16,6 +16,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         StartCommand = new AsyncRelayCommand(ExecuteStartAsync, controller.ReportOperationError, CanExecuteStart);
         PauseCommand = new AsyncRelayCommand(ExecutePauseAsync, controller.ReportOperationError, CanExecutePause);
         SettingsCommand = new RelayCommand(ExecuteOpenSettings, CanInteract);
+        HistoryCommand = new RelayCommand(ExecuteOpenHistory, CanInteract);
         LogsCommand = new RelayCommand(ExecuteOpenLogs, CanInteract);
         ExitCommand = new AsyncRelayCommand(ExecuteExitAsync, controller.ReportOperationError, CanInteract);
     }
@@ -40,13 +41,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public DateTimeOffset? LocalLastSuccess => status.LastSuccess?.ToLocalTime();
     public DateTimeOffset? LocalNextCheck => status.Running ? status.NextCheck?.ToLocalTime() : null;
     public string Network => status.Message;
+    public EventViewModel? LatestEvent { get; private set; }
+    public EventViewModel[] Upcoming { get; private set; } = [];
     public bool HasEvent => status.Latest is not null;
     public string LatestTime => !HasEvent && status.LastSuccess.HasValue ? "暂无完成记录" : Display.ResetTime(status.Latest);
     public string Announcement => Display.Time(status.Latest?.AnnouncedAt);
     public string EventId => status.Latest?.Id ?? "—";
     public string Kind => status.Latest?.Kind ?? "—";
     public string ResetType => status.Latest?.ResetType ?? "—";
-    public string Summary => status.Latest?.Text ?? "暂无来源说明";
+    public string Summary => LatestEvent?.Summary ?? "暂无来源说明";
     public bool CanCheck => !status.Busy && CanInteract();
     public bool CanStart => !status.Running && CanInteract();
     public bool CanPause => (status.Running || status.Busy) && CanInteract();
@@ -62,6 +65,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public AsyncRelayCommand StartCommand { get; }
     public AsyncRelayCommand PauseCommand { get; }
     public RelayCommand SettingsCommand { get; }
+    public RelayCommand HistoryCommand { get; }
     public RelayCommand LogsCommand { get; }
     public AsyncRelayCommand ExitCommand { get; }
 
@@ -71,6 +75,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void Apply(MonitorStatus value, AppSettings config)
     {
+        if (!ReferenceEquals(status.Latest, value.Latest))
+        {
+            LatestEvent = value.Latest is null ? null : new EventViewModel(value.Latest);
+        }
+        if (!ReferenceEquals(status.Recent, value.Recent))
+        {
+            Upcoming = value.Recent?.Items.Where(item => item.IsPending).DistinctBy(item => item.SignalKey)
+                .Select(item => new EventViewModel(item)).ToArray() ?? [];
+        }
         status = value;
         settings = config;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
@@ -78,6 +91,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         StartCommand.NotifyCanExecuteChanged();
         PauseCommand.NotifyCanExecuteChanged();
         SettingsCommand.NotifyCanExecuteChanged();
+        HistoryCommand.NotifyCanExecuteChanged();
         LogsCommand.NotifyCanExecuteChanged();
         ExitCommand.NotifyCanExecuteChanged();
     }
@@ -97,6 +111,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private Task ExecutePauseAsync() => controller.Monitor.PauseAsync();
     private Task ExecuteExitAsync() => controller.ExitAsync();
     private void ExecuteOpenSettings() => controller.OpenSettings();
+    private void ExecuteOpenHistory()
+    {
+        controller.OpenHistory();
+    }
+
     private void ExecuteOpenLogs() => controller.OpenLogs();
 
     #endregion

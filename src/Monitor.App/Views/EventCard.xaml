@@ -1,0 +1,56 @@
+<UserControl x:Class="Monitor.App.EventCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="{DynamicResource InkBrush}">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="VisibleIf" />
+        <Style TargetType="TextBlock" x:Key="Optional" BasedOn="{StaticResource Muted}">
+            <Setter Property="Margin" Value="0,6,0,0" />
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <Border Style="{StaticResource Panel}">
+        <StackPanel>
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource Muted}"
+                           Text="{Binding Confidence}" />
+                <Border BorderBrush="{Binding Accent}" BorderThickness="4,0,0,0" Padding="10,0">
+                    <TextBlock Text="{Binding Title}" FontSize="19" FontWeight="SemiBold" Foreground="{Binding Accent}" />
+                </Border>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Optional}" Foreground="{Binding Accent}" FontWeight="SemiBold" Text="{Binding Countdown}" />
+            <DockPanel Margin="0,12,0,0">
+                <TextBlock Style="{StaticResource Muted}" Text="{Binding TimeLabel}" Margin="0,2,14,0" />
+                <TextBlock x:Name="TimeText" FontWeight="SemiBold" FontSize="15" Text="{Binding TimeText}" />
+            </DockPanel>
+            <TextBlock Style="{StaticResource Muted}" Margin="0,5,0,0" Text="{Binding Announcement, StringFormat=公告时间　{0}}" />
+            <TextBlock Margin="0,6,0,0" Text="{Binding Scope}" />
+            <Border Margin="0,10,0,0" Padding="12,9" Background="{DynamicResource BackgroundBrush}" CornerRadius="5">
+                <StackPanel>
+                    <TextBlock Text="{Binding Summary}" />
+                    <Expander Header="查看原文" Foreground="{DynamicResource AccentBrush}" Margin="0,6,0,0"
+                              Visibility="{Binding HasOriginal, Converter={StaticResource VisibleIf}}">
+                        <TextBlock Margin="0,6,0,0" Style="{StaticResource Muted}" Text="{Binding Item.Text}" />
+                    </Expander>
+                </StackPanel>
+            </Border>
+            <TextBlock Style="{StaticResource Optional}" Text="{Binding Guidance}" />
+            <WrapPanel Margin="0,10,0,0">
+                <TextBlock Style="{StaticResource Muted}" Text="{Binding Source}" Margin="0,0,16,0" />
+                <TextBlock Visibility="{Binding HasSource, Converter={StaticResource VisibleIf}}" FontSize="13">
+                    <Hyperlink Foreground="{DynamicResource AccentBrush}" Command="{Binding OpenSourceCommand}"
+                               ToolTip="{Binding Item.SourceUrl}">查看公告原帖</Hyperlink>
+                </TextBlock>
+                <TextBlock Foreground="{DynamicResource DangerBrush}" Text="{Binding LinkError}" Margin="8,0,0,0" />
+            </WrapPanel>
+            <TextBox x:Name="EventId" Background="Transparent" Foreground="{DynamicResource MutedBrush}"
+                     BorderThickness="0" MinHeight="20" Margin="-2,2,0,0" Padding="0" FontSize="12"
+                     AutomationProperties.Name="事件 ID" TextWrapping="Wrap" IsReadOnly="True"
+                     Text="{Binding Item.Id, Mode=OneWay, StringFormat=事件 ID：{0}}" />
+        </StackPanel>
+    </Border>
+</UserControl>

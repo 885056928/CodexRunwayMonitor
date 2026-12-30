@@ -60,11 +60,11 @@
                             <TextBox x:Name="TimeoutSeconds" Grid.Row="1" Grid.Column="2" AutomationProperties.Name="请求超时（秒）"
                                      Text="{Binding TimeoutText, UpdateSourceTrigger=PropertyChanged}" />
                         </Grid>
-                        <TextBlock Style="{StaticResource Muted}" Text="默认每 5 分钟检查。手动与自动检查合计每小时最多 20 次。" />
+                        <TextBlock Style="{StaticResource Muted}" Text="{Binding RateLimitHint}" />
                     </StackPanel>
                 </Border>
 
-                <Border Style="{StaticResource Panel}" Padding="16,12" Margin="0,12,0,0">
+                <Border Style="{StaticResource Panel}" Padding="16,10" Margin="0,10,0,0">
                     <StackPanel>
                         <TextBlock Style="{StaticResource GroupTitle}" Text="事件提醒" />
                         <DockPanel Margin="0,0,0,12">
@@ -73,9 +73,16 @@
                             <Label VerticalAlignment="Center" Padding="0" Content="提醒自动关闭（秒，0 表示手动关闭）" Target="{Binding ElementName=AutoClose}" />
                         </DockPanel>
                         <CheckBox x:Name="Notifications" Content="检测到新事件时显示提醒" IsChecked="{Binding EnableNotification}" />
+                        <UniformGrid Columns="2" Margin="20,2,0,2" IsEnabled="{Binding EnableNotification}">
+                            <CheckBox x:Name="NotifyGlobal" Content="全局重置" IsChecked="{Binding NotifyGlobal}" />
+                            <CheckBox x:Name="NotifyBanked" Content="重置卡发放" IsChecked="{Binding NotifyBanked}" />
+                            <CheckBox x:Name="NotifyCombined" Content="全局重置＋重置卡" IsChecked="{Binding NotifyCombined}" />
+                            <CheckBox x:Name="NotifyScheduled" Content="重置预告" IsChecked="{Binding NotifyScheduled}" />
+                            <CheckBox x:Name="NotifyRollout" Content="正在发放" IsChecked="{Binding NotifyRollout}" />
+                        </UniformGrid>
                         <CheckBox x:Name="Sound" Content="提醒时播放系统声音" IsChecked="{Binding EnableSound}" />
                         <CheckBox x:Name="Silent" Content="首次成功检查只保存基线，不提醒历史事件" IsChecked="{Binding FirstRunSilent}" />
-                        <TextBlock Style="{StaticResource Muted}" Text="关闭提醒期间的事件仍会计为已处理，重新开启后不会补发。" />
+                        <TextBlock Style="{StaticResource Muted}" Text="关闭某类提醒后仍记录动态，重新开启不会补发。" />
                     </StackPanel>
                 </Border>
 

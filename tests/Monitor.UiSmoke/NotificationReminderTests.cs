@@ -106,6 +106,31 @@ internal static class NotificationReminderTests
         await FlushAsync();
         check(Windows().Length == 0 && clock.PendingTimers == 0, "Disabling notifications also cancels an already scheduled reminder timer");
 
+        var preview = Event("same-post") with
+        {
+            Kind = "reset_scheduled",
+            Raw = JsonSerializer.SerializeToElement(new { scheduleState = "pending", signalId = "same-signal" })
+        };
+        service.Enqueue(preview);
+        await FlushAsync();
+        service.UpdateSchedules(new RecordPage([Event("same-post")], 1, false));
+        service.Enqueue(Event("same-post"));
+        await FlushAsync();
+        check(Windows().Single().Title == "全局重置已完成", "Completion supersedes a visible preview without waiting for manual close");
+        Acknowledge(Windows().Single());
+        await FlushAsync();
+
+        service.Enqueue(Event("banked") with { ResetType = "banked" });
+        await FlushAsync();
+        Windows().Single().Close();
+        settings = settings with { NotifyBanked = false };
+        service.ApplySettings();
+        settings = settings with { NotifyBanked = true };
+        service.ApplySettings();
+        clock.Advance(TimeSpan.FromMinutes(15));
+        await FlushAsync();
+        check(Windows().Length == 0 && clock.PendingTimers == 0, "Disabling a category cancels its reminders without replay");
+
         service.Enqueue(Event("exit"));
         await FlushAsync();
         clock.Advance(TimeSpan.FromSeconds(10));
@@ -124,7 +149,11 @@ internal static class NotificationReminderTests
         => new(id, "reset_completed", "global", null, null, null, JsonSerializer.SerializeToElement(new { id }));
 
     private static NotificationWindow[] Windows() => Application.Current.Windows.OfType<NotificationWindow>().ToArray();
-    private static string EventId(NotificationWindow window) => ((TextBlock)window.FindName("EventId")).Text;
+    private static string EventId(NotificationWindow window)
+    {
+        var card = (EventCard)window.FindName("NoticeCard");
+        return ((TextBox)card.FindName("EventId")).Text;
+    }
     private static async Task FlushAsync() => await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
 
     private static void Acknowledge(NotificationWindow window)

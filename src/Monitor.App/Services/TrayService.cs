@@ -15,6 +15,7 @@ public sealed class TrayService : IDisposable
         Add("立即检查", controller.ViewModel.CheckCommand);
         Add("开始监控", controller.ViewModel.StartCommand);
         Add("暂停监控", controller.ViewModel.PauseCommand);
+        Add("历史记录", controller.ViewModel.HistoryCommand);
         Add("打开设置", controller.ViewModel.SettingsCommand);
         Add("打开日志目录", controller.ViewModel.LogsCommand);
         menu.Items.Add(new Forms.ToolStripSeparator()); Add("退出程序", controller.ViewModel.ExitCommand);
@@ -61,7 +62,7 @@ public sealed class TrayService : IDisposable
     {
         state.Text = "当前状态：" + (s.Running ? "监控中" : "已暂停") + (s.Error ? " · 检查失败" : s.Busy ? " · 正在检查" : "");
         checkTime.Text = "上次检查：" + Display.Time(s.LastCheck); successTime.Text = "上次成功：" + Display.Time(s.LastSuccess);
-        resetTime.Text = "最新重置：" + Display.ResetTime(s.Latest);
+        resetTime.Text = s.Latest is null ? "暂无完成记录" : EventViewModel.Describe(s.Latest) + "　" + Display.ResetTime(s.Latest);
         icon.Icon = s.Error ? errorIcon : s.Running ? runningIcon : pausedIcon;
         icon.Text = "CodexRunway · " + (s.Error ? "检查失败" : s.Running ? "监控中" : "已暂停");
     }

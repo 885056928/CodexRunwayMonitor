@@ -3,33 +3,103 @@ namespace Monitor.Core;
 public sealed record EventState
 {
     public HashSet<string> ProcessedIds { get; init; } = new(StringComparer.Ordinal);
+    public HashSet<string> ProcessedSignals { get; init; } = new(StringComparer.Ordinal);
     public ResetEvent? Latest { get; init; }
+    public RecordPage? Recent { get; init; }
     public DateTimeOffset? TimeHighWatermark { get; init; }
+
     public void Validate()
     {
         if (ProcessedIds is null || ProcessedIds.Any(string.IsNullOrWhiteSpace) ||
-            (Latest is not null && (!ProcessedIds.Contains(Latest.Id) || Latest.Kind != "reset_completed")))
+            ProcessedSignals is null || ProcessedSignals.Any(string.IsNullOrWhiteSpace) ||
+            (Latest is not null && (!ProcessedIds.Contains(Latest.Id) || Latest.Kind != "reset_completed")) ||
+            (Recent is not null && (Recent.Page != 1 || Recent.Items is null || Recent.Items.Length > 10 ||
+                Recent.Items.Any(item => item is null || string.IsNullOrWhiteSpace(item.Id) ||
+                    item.Kind is not ("reset_scheduled" or "reset_completed") || string.IsNullOrWhiteSpace(item.ResetType)))))
+        {
             throw new ArgumentException("事件状态无效");
+        }
     }
 }
+
 public sealed class EventProcessor(IStateStore<EventState> store, EventState state)
 {
     public EventState State { get; private set; } = state;
+
     public async Task<bool> ProcessAsync(ResetEvent value, bool firstRunSilent, CancellationToken ct = default)
     {
-        var known = State.ProcessedIds.Contains(value.Id);
-        var first = State.ProcessedIds.Count == 0;
-        // 未见过的 ID 也可能是历史补录；仅用真实重置时间判断回退，不能用公告时间替代。
-        var older = value.EffectiveAt.HasValue && State.TimeHighWatermark.HasValue && value.EffectiveAt < State.TimeHighWatermark;
-        var notify = !known && !older && (!first || !firstRunSilent);
-        var high = State.TimeHighWatermark;
-        if (value.EffectiveAt is { } t && (high is null || t > high)) high = t;
+        var notifications = await ProcessPageAsync(new RecordPage([value], 1, false), firstRunSilent, ct).ConfigureAwait(false);
+        return notifications.Count != 0;
+    }
+
+    public async Task<IReadOnlyList<ResetEvent>> ProcessPageAsync(RecordPage page, bool firstRunSilent, CancellationToken ct = default)
+    {
+        var ids = new HashSet<string>(State.ProcessedIds, StringComparer.Ordinal);
+        var signals = new HashSet<string>(State.ProcessedSignals, StringComparer.Ordinal);
         var latest = State.Latest;
-        if (latest is null || latest.Id == value.Id || (!known && !older)) latest = value;
-        var next = new EventState { ProcessedIds = new HashSet<string>(State.ProcessedIds, StringComparer.Ordinal) { value.Id }, Latest = latest, TimeHighWatermark = high };
-        // 保存成功后才推进内存状态并允许通知，写入失败时保留原基线以便下次重试。
+        var high = State.TimeHighWatermark;
+        var first = ids.Count == 0 && signals.Count == 0;
+        var baseline = State.Recent is null || first;
+        var notices = new List<ResetEvent>();
+
+        // 旧版只持久化完成帖 ID。补齐已知信号，并避免首次拉取整页时弹出历史记录。
+        if (latest is not null)
+        {
+            signals.Add(latest.SignalKey);
+        }
+        var firstCompletion = true;
+        var passedKnownCompletion = false;
+        var selected = false;
+        var related = page.Items.Where(item => !item.IsSchedule).SelectMany(item => item.RelatedIds).ToHashSet();
+        foreach (var item in page.Items)
+        {
+            var known = signals.Contains(item.SignalKey) || signals.Contains(item.RecordKey);
+            signals.Add(item.SignalKey);
+            signals.Add(item.RecordKey);
+            if (item.IsSchedule)
+            {
+                if (item.IsPending && !known && !related.Contains(item.Id) && !(first && firstRunSilent))
+                {
+                    notices.Add(item);
+                }
+                continue;
+            }
+
+            known = known || ids.Contains(item.Id);
+            ids.Add(item.Id);
+            // 只与上一批的真实完成时间比较，同一批内多条新公告都应有机会提醒。
+            // 置顶排期减少时，旧记录会从第二页移到首页。已知完成帖之后缺少实际时间的记录不补发。
+            var older = item.EffectiveAt < State.TimeHighWatermark ||
+                (passedKnownCompletion && item.EffectiveAt is null);
+            var same = latest?.Id == item.Id || latest?.SignalKey == item.SignalKey;
+            if (!selected && (same || (!known && !older) || latest is null))
+            {
+                latest = item;
+                selected = true;
+            }
+            if (!known && !older && !(first && firstRunSilent) && (!baseline || firstCompletion))
+            {
+                notices.Add(item);
+            }
+            if (item.EffectiveAt is { } time && (high is null || time > high))
+            {
+                high = time;
+            }
+            passedKnownCompletion |= known;
+            firstCompletion = false;
+        }
+
+        var next = new EventState
+        {
+            ProcessedIds = ids,
+            ProcessedSignals = signals,
+            Latest = latest,
+            TimeHighWatermark = high,
+            Recent = page with { Items = page.Items.Where(item => !item.IsPending || !related.Contains(item.Id)).ToArray() }
+        };
+        // 一次原子替换后才允许派发整批通知，避免保存失败导致半页漏报。
         await store.SaveAsync(next, ct).ConfigureAwait(false);
         State = next;
-        return notify;
+        return notices;
     }
 }

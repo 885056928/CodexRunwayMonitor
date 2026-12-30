@@ -32,6 +32,8 @@ public sealed class AppController : IAsyncDisposable
     private TrayService? tray;
     private MainWindow? main;
     private SettingsWindow? settingsWindow;
+    private HistoryWindow? historyWindow;
+    private RecordPage? displayedPage;
     private Task? disposalTask;
     private Task? exitTask;
     public LoggingService Log { get; }
@@ -118,7 +120,14 @@ public sealed class AppController : IAsyncDisposable
         dispatcher.BeginInvoke(() =>
         {
             if (Exiting) return;
-            ViewModel.Apply(Monitor.Status, Settings); tray?.Update(Monitor.Status);
+            var snapshot = Monitor.Status;
+            if (value.Recent is { } page && !ReferenceEquals(displayedPage, page))
+            {
+                notifications?.UpdateSchedules(page);
+                displayedPage = page;
+            }
+            ViewModel.Apply(snapshot, Settings);
+            tray?.Update(snapshot);
             if (Log.LastWriteError is { } error) ViewModel.SetFeedback(error);
         });
     }
@@ -211,6 +220,33 @@ public sealed class AppController : IAsyncDisposable
             settingsWindow = null;
         }
     }
+    public void OpenHistory()
+    {
+        if (Exiting || main is null)
+        {
+            return;
+        }
+        if (historyWindow is not null)
+        {
+            historyWindow.Activate();
+            return;
+        }
+        try
+        {
+            ShowMain();
+            historyWindow = new HistoryWindow(this) { Owner = main };
+            historyWindow.ShowDialog();
+        }
+        catch (Exception error)
+        {
+            ReportOperationError(error);
+        }
+        finally
+        {
+            historyWindow = null;
+        }
+    }
+
     public void OpenLogs()
     {
         try
@@ -231,6 +267,7 @@ public sealed class AppController : IAsyncDisposable
     {
         Exiting = true;
         ViewModel.Apply(Monitor.Status, Settings);
+        historyWindow?.Close();
         await Monitor.DisposeAsync(); Monitor.StatusChanged -= OnStatusChanged;
         await usageReporter.DisposeAsync();
         if (notifications is not null) Monitor.EventDetected -= notifications.Enqueue;

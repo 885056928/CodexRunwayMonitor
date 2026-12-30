@@ -21,6 +21,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         startWithWindows = settings.StartWithWindows;
         minimizeToTray = settings.MinimizeToTray;
         enableNotification = settings.EnableNotification;
+        notifyGlobal = settings.NotifyGlobal;
+        notifyBanked = settings.NotifyBanked;
+        notifyCombined = settings.NotifyCombined;
+        notifyScheduled = settings.NotifyScheduled;
+        notifyRollout = settings.NotifyRollout;
         enableSound = settings.EnableSound;
         firstRunSilent = settings.FirstRunSilent;
         enableLogging = settings.EnableLogging;
@@ -40,6 +45,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private bool startWithWindows;
     private bool minimizeToTray;
     private bool enableNotification;
+    private bool notifyGlobal;
+    private bool notifyBanked;
+    private bool notifyCombined;
+    private bool notifyScheduled;
+    private bool notifyRollout;
     private bool enableSound;
     private bool firstRunSilent;
     private bool enableLogging;
@@ -100,6 +110,38 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         get => enableNotification;
         set => SetProperty(ref enableNotification, value);
     }
+
+    public bool NotifyGlobal
+    {
+        get => notifyGlobal;
+        set => SetProperty(ref notifyGlobal, value);
+    }
+
+    public bool NotifyBanked
+    {
+        get => notifyBanked;
+        set => SetProperty(ref notifyBanked, value);
+    }
+
+    public bool NotifyCombined
+    {
+        get => notifyCombined;
+        set => SetProperty(ref notifyCombined, value);
+    }
+
+    public bool NotifyScheduled
+    {
+        get => notifyScheduled;
+        set => SetProperty(ref notifyScheduled, value);
+    }
+
+    public bool NotifyRollout
+    {
+        get => notifyRollout;
+        set => SetProperty(ref notifyRollout, value);
+    }
+
+    public string RateLimitHint => $"默认每 5 分钟检查。自动检查、手动检查和历史查询合计每小时最多 {AppSettings.RequestsPerHour} 次。";
 
     public bool EnableSound
     {
@@ -193,6 +235,11 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             StartWithWindows = StartWithWindows,
             MinimizeToTray = MinimizeToTray,
             EnableNotification = EnableNotification,
+            NotifyGlobal = NotifyGlobal,
+            NotifyBanked = NotifyBanked,
+            NotifyCombined = NotifyCombined,
+            NotifyScheduled = NotifyScheduled,
+            NotifyRollout = NotifyRollout,
             EnableSound = EnableSound,
             FirstRunSilent = FirstRunSilent,
             EnableLogging = EnableLogging,

@@ -35,7 +35,7 @@ Body 14 DIP, secondary text 13 DIP, section 18 DIP, status and check clocks 23 D
 
 ## Layout
 
-Main window 820 × 710 DIP, minimum 640 × 520. Keep monitor controls and API feedback above the scrolling check times and event details. The footer holds feedback, usage disclosure and exit. Settings group polling, reminders, startup and local data preferences with fixed save and cancel controls. Notifications keep acknowledgement visible while details scroll. Window dimensions must be clamped to the screen work area at high DPI.
+Main window 820 × 750 DIP, minimum 640 × 520. Keep monitor controls and API feedback above the scrolling check times and event details. The footer holds feedback, usage disclosure and exit. Settings group polling, reminders, startup and local data preferences with fixed save and cancel controls. Notifications keep acknowledgement visible while details scroll. Window dimensions must be clamped to the screen work area at high DPI.
 
 ## Elevation & Depth
 
@@ -48,6 +48,8 @@ Panels use 8 DIP corners, buttons use 6 DIP corners, text labels and optional Se
 ## Components
 
 Button/TextBox/CheckBox and ScrollViewer use the shared Theme.xaml resources. Buttons retain access keys, keyboard focus cues and disabled states. Scrollbars remain native. Settings are a modal owned window, notification is a topmost nonmodal window. Busy checks disable duplicate submission without moving controls.
+
+The client shares one event card across the main window, history and notifications. Use green for global resets, purple for banked resets, blue for both, and orange for scheduled or rolling out events. Pair each color with an explicit label. Keep planned windows separate from confirmed times. The history window opens on the saved first page and fetches older pages on demand.
 
 The independent usage administrator shares Theme.xaml and the icon through linked source resources. It uses a 1100 × 760 DIP window, minimum 900 × 600, a masked key field, persistent connection controls, online client/IP totals and a virtualized read-only table. After the first valid authenticated snapshot, endpoint and key are encrypted together using Windows current-user DPAPI in LocalApplicationData/CodexUsageAdmin; reopening restores both inputs without connecting. Local persistence feedback is separate from network/snapshot status. Disconnect and exit clear the session key while retaining the encrypted saved connection. No chart implies a historical time series: only current online state exists. Loading, empty, authorization failure, stale snapshot, disconnected and paging states keep stable geometry. All date values show local time and UTC offset. Original client status includes a persistent usage disclosure and a settings opt-out; no credentials appear in that UI.
 

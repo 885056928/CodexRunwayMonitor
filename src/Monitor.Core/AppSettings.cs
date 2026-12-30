@@ -10,6 +10,8 @@ public sealed record AppSettings
     public const int MinimumAutoCloseNotificationSeconds = 0;
     public const int MaximumAutoCloseNotificationSeconds = 3600;
 
+    public const int RequestsPerHour = 60;
+
     public string ApiBaseUrl { get; init; } = "https://www.codexrunway.com/openapi/v1";
     public int CheckIntervalMinutes { get; init; } = 5;
     public int RequestTimeoutSeconds { get; init; } = 30;
@@ -18,11 +20,35 @@ public sealed record AppSettings
     public bool StartWithWindows { get; init; }
     public bool MinimizeToTray { get; init; } = true;
     public bool EnableNotification { get; init; } = true;
+    public bool NotifyGlobal { get; init; } = true;
+    public bool NotifyBanked { get; init; } = true;
+    public bool NotifyCombined { get; init; } = true;
+    public bool NotifyScheduled { get; init; } = true;
+    public bool NotifyRollout { get; init; } = true;
     public bool EnableSound { get; init; } = true;
     public bool EnableLogging { get; init; } = true;
     public bool EnableUsageReporting { get; init; } = true;
     public int AutoCloseNotificationSeconds { get; init; } = 10;
     public bool FirstRunSilent { get; init; } = true;
+
+    public bool ShouldNotify(ResetEvent value)
+    {
+        if (!EnableNotification)
+        {
+            return false;
+        }
+        if (value.IsSchedule)
+        {
+            return value.IsPending && (value.IsRollingOut ? NotifyRollout : NotifyScheduled);
+        }
+        return value.ResetType switch
+        {
+            "global" => NotifyGlobal,
+            "banked" => NotifyBanked,
+            "global_and_banked" => NotifyCombined,
+            _ => false
+        };
+    }
 
     public void Validate()
     {

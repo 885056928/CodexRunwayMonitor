@@ -15,7 +15,7 @@ public partial class NotificationWindow : Window
         this.log = log;
         this.clock = clock;
         autoCloseDelay = TimeSpan.FromSeconds(autoCloseSeconds);
-        ResetTime.Text = Display.ResetTime(value); AnnouncedTime.Text = "公告时间：" + Display.Time(value.AnnouncedAt); EventId.Text = "事件 ID：" + value.Id;
+        DataContext = new EventViewModel(value, clock);
         CloseHint.Text = autoCloseSeconds > 0
             ? $"{autoCloseSeconds} 秒后自动关闭；未确认则 {NotificationService.ReminderIntervalMinutes} 分钟后再次提醒。"
             : "请点击“知道了”确认；关闭窗口后仍会再次提醒。";

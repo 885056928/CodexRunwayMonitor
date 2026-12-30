@@ -93,32 +93,37 @@ tests.Add(("Invalid settings preserved and defaulted", async () =>
     }
 }
 ));
+var feed = System.Text.Json.JsonSerializer.Serialize(new
+{
+    ok = true,
+    data = new { items = new[] { System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(valid).GetProperty("data") }, page = 1, hasNext = false }
+});
 MonitoringService Service(HttpClient client, MemoryStore<RequestLedger>? ledger = null, RequestLedger? initial = null) => new(client, new(), new EventProcessor(new MemoryStore<EventState>(new()), new()), ledger ?? new(new()), initial ?? new());
 tests.Add(("Concurrent manual checks never overlap", async () =>
 {
     var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); int calls = 0;
-    using var c = new HttpClient(new FakeHandler(async (_, ct) => { Interlocked.Increment(ref calls); entered.TrySetResult(); await release.Task.WaitAsync(ct); return new() { Content = new StringContent(valid) }; }));
+    using var c = new HttpClient(new FakeHandler(async (_, ct) => { Interlocked.Increment(ref calls); entered.TrySetResult(); await release.Task.WaitAsync(ct); return new() { Content = new StringContent(feed) }; }));
     await using var s = Service(c); var first = s.CheckAsync(); await entered.Task.WaitAsync(TimeSpan.FromSeconds(2)); await s.CheckAsync(); Check(calls == 1); release.SetResult(); await first; Check(s.Status.LastSuccess.HasValue);
 }
 ));
 tests.Add(("Pause cancels active network and resume immediately checks", async () =>
 {
     var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); int calls = 0;
-    using var c = new HttpClient(new FakeHandler(async (_, ct) => { if (Interlocked.Increment(ref calls) == 1) { entered.TrySetResult(); await Task.Delay(Timeout.Infinite, ct); } return new() { Content = new StringContent(valid) }; }));
+    using var c = new HttpClient(new FakeHandler(async (_, ct) => { if (Interlocked.Increment(ref calls) == 1) { entered.TrySetResult(); await Task.Delay(Timeout.Infinite, ct); } return new() { Content = new StringContent(feed) }; }));
     await using var s = Service(c); await s.StartAsync(); await entered.Task.WaitAsync(TimeSpan.FromSeconds(2)); await s.PauseAsync().WaitAsync(TimeSpan.FromSeconds(2)); Check(!s.Status.Running && !s.Status.Busy);
     await s.StartAsync(); await Until(() => s.Status.LastSuccess.HasValue); Check(calls == 2);
 }
 ));
 tests.Add(("502 leaves monitor alive and next check succeeds", async () =>
 {
-    int calls = 0; using var c = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(++calls == 1 ? HttpStatusCode.BadGateway : HttpStatusCode.OK) { Content = new StringContent(valid) })));
+    int calls = 0; using var c = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(++calls == 1 ? HttpStatusCode.BadGateway : HttpStatusCode.OK) { Content = new StringContent(feed) })));
     await using var s = Service(c); await s.CheckAsync(); Check(s.Status.Error); await s.CheckAsync(); Check(!s.Status.Error && s.Status.LastSuccess.HasValue);
 }
 ));
-tests.Add(("Persistent rolling 20-request limit prevents network calls", async () =>
+tests.Add(("Persistent rolling 60-request limit prevents network calls", async () =>
 {
     using var c = new HttpClient(new FakeHandler((_, _) => throw new Exception("Network must not run")));
-    var initial = new RequestLedger { Requests = Enumerable.Repeat(DateTimeOffset.UtcNow, 20).ToList() };
+    var initial = new RequestLedger { Requests = Enumerable.Repeat(DateTimeOffset.UtcNow, 60).ToList() };
     await using var s = Service(c, initial: initial); await s.CheckAsync(); Check(s.Status.BlockedUntil > DateTimeOffset.UtcNow && s.Status.LastCheck is null);
 }
 ));
@@ -176,6 +181,117 @@ tests.Add(("Settings enforce inclusive numeric boundaries", () =>
     return Task.CompletedTask;
 }
 ));
+tests.Add(("Chinese signal feed parses schedules, translations, sources and scope", async () =>
+{
+    const string json = """
+        {"ok":true,"data":{"page":1,"hasNext":true,"items":[
+          {"id":"p","signalId":"signal","kind":"reset_scheduled","resetType":"banked","scheduleState":"pending",
+           "effectiveAt":null,"text":"Banked reset","translatedText":"重置卡","confidence":0.97,
+           "scheduleWindow":{"startAt":"2026-09-14T23:00:00Z","endAt":"2026-09-15T02:00:00Z"},
+           "scope":{"plans":["plus"],"windows":["five_hour","weekly"]},"source":{"url":"https://x.com/source/status/123"}},
+          {"id":"g","kind":"reset_completed","resetType":"global_and_banked","effectiveAt":null}
+        ]}}
+        """;
+    var result = await Api(json).GetPageAsync(1);
+    var plan = result.Items[0];
+    Check(result.HasNext && result.Items.Length == 2 && plan.IsPending && plan.SignalId == "signal");
+    Check(plan.Translation == "重置卡" && plan.Text == "Banked reset" && plan.Confidence == 0.97);
+    Check(plan.SourceUrl == "https://x.com/source/status/123" && plan.Plans.Single() == "plus" && plan.Windows.Length == 2);
+    Check(plan.WindowEnd - plan.WindowStart == TimeSpan.FromHours(3));
+    await Throws<ApiException>(() => Api(json).GetPageAsync(2));
+    await Throws<ApiException>(() => Api(json.Replace("2026-09-14", "2026-09-16")).GetPageAsync(1));
+    await Throws<ApiException>(() => Api(json.Replace("reset_completed", "invalid")).GetPageAsync(1));
+}));
+tests.Add(("Schedule, rollout and completion are distinct even on one signal and post", async () =>
+{
+    var store = new MemoryStore<EventState>(new());
+    var processor = new EventProcessor(store, new());
+    var scheduled = Event("post", 20) with
+    {
+        Kind = "reset_scheduled",
+        Raw = System.Text.Json.JsonSerializer.SerializeToElement(new { signalId = "s", scheduleState = "pending" })
+    };
+    var rollout = scheduled with
+    {
+        Raw = System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            signalId = "s", scheduleState = "pending", rolloutAnnouncedAt = "2026-09-15T00:00:00Z"
+        })
+    };
+    var done = Event("post", 15) with { Raw = scheduled.Raw };
+    Check(!await processor.ProcessAsync(Event("baseline", 10), true));
+    Check(await processor.ProcessAsync(scheduled, true) && processor.State.Latest?.Id == "baseline");
+    Check(!await processor.ProcessAsync(scheduled with { Id = "other-post" }, true));
+    Check(await processor.ProcessAsync(rollout, true) && !await processor.ProcessAsync(rollout, true));
+    Check(await processor.ProcessAsync(done, true) && processor.State.Latest?.Id == "post");
+    var restored = System.Text.Json.JsonSerializer.Deserialize<EventState>(System.Text.Json.JsonSerializer.Serialize(processor.State))!;
+    restored.Validate();
+    processor = new EventProcessor(store, restored);
+    Check(!await processor.ProcessAsync(done with { Id = "edited", Text = "修订" }, true));
+    Check(processor.State.Latest?.Text == "修订" && processor.State.Latest.Id == "edited");
+    var settings = new AppSettings { NotifyGlobal = false, NotifyScheduled = false, NotifyCombined = false };
+    Check(!settings.ShouldNotify(scheduled) && settings.ShouldNotify(rollout) && !settings.ShouldNotify(done));
+    Check(settings.ShouldNotify(done with { ResetType = "banked" }) && !settings.ShouldNotify(done with { ResetType = "global_and_banked" }));
+    Check(!(settings with { NotifyRollout = false }).ShouldNotify(rollout));
+}));
+tests.Add(("Upgrade baselines older records, persists a batch once and retries after failed save", async () =>
+{
+    var prior = new EventState { Latest = Event("prior"), ProcessedIds = ["prior"] };
+    var store = new MemoryStore<EventState>(prior);
+    var processor = new EventProcessor(store, prior);
+    var initial = new RecordPage([Event("prior"), Event("unknown-old"), Event("archive", 5)], 1, true);
+    Check((await processor.ProcessPageAsync(initial, true)).Count == 0 && processor.State.Latest?.Id == "prior");
+    var shifted = new RecordPage([Event("prior"), Event("unknown-old"), Event("old-page-two")], 1, true);
+    Check((await processor.ProcessPageAsync(shifted, true)).Count == 0);
+    var next = new RecordPage([Event("both", 13), Event("card", 12), Event("prior")], 1, true);
+    store.Fail = true;
+    await Throws<IOException>(() => processor.ProcessPageAsync(next, true));
+    Check(!processor.State.ProcessedIds.Contains("both") && processor.State.Latest?.Id == "prior");
+    store.Fail = false;
+    Check((await processor.ProcessPageAsync(next, true)).Select(item => item.Id).SequenceEqual(["both", "card"]));
+    Check((await processor.ProcessPageAsync(next, true)).Count == 0 && processor.State.Latest?.Id == "both");
+    Check((await processor.ProcessPageAsync(new RecordPage([], 1, false), true)).Count == 0 && processor.State.Latest?.Id == "both");
+}));
+tests.Add(("Paging shares the 60-call ledger without changing the latest event", async () =>
+{
+    var requests = new List<string>();
+    using var http = new HttpClient(new FakeHandler((request, _) =>
+    {
+        requests.Add(request.RequestUri!.PathAndQuery);
+        var json = requests.Count == 1 ? feed : feed.Replace("\"page\":1", "\"page\":2").Replace("2098685367058612394", "past");
+        return Task.FromResult(new HttpResponseMessage { Content = new StringContent(json) });
+    }));
+    var ledger = new RequestLedger { Requests = Enumerable.Repeat(DateTimeOffset.UtcNow, 58).ToList() };
+    await using var service = Service(http, initial: ledger);
+    await service.CheckAsync();
+    var latest = service.Status.Latest;
+    Check(latest is not null && (await service.GetHistoryAsync(2, default)).Items.Single().Id == "past");
+    await service.CheckAsync();
+    Check(service.Status.BlockedUntil.HasValue && service.Status.Latest == latest && requests.Count == 2);
+    Check(requests[0].EndsWith("/records?kind=all&page=1&pageSize=10&lang=zh-CN") && requests[1].Contains("page=2"));
+}));
+tests.Add(("Closing history cancels its HTTP call and releases the gate for polling", async () =>
+{
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var http = new HttpClient(new FakeHandler(async (request, token) =>
+    {
+        if (request.RequestUri!.Query.Contains("page=2"))
+        {
+            entered.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+        }
+        return new HttpResponseMessage { Content = new StringContent(feed) };
+    }));
+    await using var service = Service(http);
+    using var cts = new CancellationTokenSource();
+    var history = service.GetHistoryAsync(2, cts.Token);
+    await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    await service.StartAsync();
+    cts.Cancel();
+    await Throws<OperationCanceledException>(() => history);
+    await Until(() => service.Status.LastSuccess.HasValue);
+    Check(service.Status.Latest?.Id == "2098685367058612394" && !service.Status.Error);
+}));
 var failures = 0;
 if (args.Contains("--live")) tests.Add(("Live official API via C# HttpClient", async () =>
 {
@@ -188,7 +304,7 @@ if (args.Contains("--live")) tests.Add(("Live official API via C# HttpClient", a
 tests.Add(("Virtual clock: five-minute interval, sleep recovery, no backlog", async () =>
 {
     var clock = new TestClock(); int calls = 0;
-    using var client = new HttpClient(new FakeHandler((_, _) => { Interlocked.Increment(ref calls); return Task.FromResult(new HttpResponseMessage() { Content = new StringContent(valid) }); }));
+    using var client = new HttpClient(new FakeHandler((_, _) => { Interlocked.Increment(ref calls); return Task.FromResult(new HttpResponseMessage() { Content = new StringContent(feed) }); }));
     await using var s = new MonitoringService(client, new(), new EventProcessor(new MemoryStore<EventState>(new()), new()), new MemoryStore<RequestLedger>(new()), new(), clock: clock);
     await s.StartAsync(); await Until(() => clock.PendingTimers > 0); Check(calls == 1);
     clock.Advance(TimeSpan.FromMinutes(4)); await Until(() => clock.PendingTimers > 0); Check(calls == 1);
@@ -200,7 +316,7 @@ tests.Add(("Virtual clock: five-minute interval, sleep recovery, no backlog", as
 tests.Add(("Virtual clock: automatic poll recovers after 502", async () =>
 {
     var clock = new TestClock(); int calls = 0;
-    using var client = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(++calls == 1 ? HttpStatusCode.BadGateway : HttpStatusCode.OK) { Content = new StringContent(valid) })));
+    using var client = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage(++calls == 1 ? HttpStatusCode.BadGateway : HttpStatusCode.OK) { Content = new StringContent(feed) })));
     await using var s = new MonitoringService(client, new(), new EventProcessor(new MemoryStore<EventState>(new()), new()), new MemoryStore<RequestLedger>(new()), new(), clock: clock);
     await s.StartAsync(); await Until(() => clock.PendingTimers > 0); Check(s.Status.Error);
     clock.Advance(TimeSpan.FromMinutes(5)); await Until(() => s.Status.LastSuccess.HasValue); Check(s.Status.Running && !s.Status.Error);
@@ -208,7 +324,7 @@ tests.Add(("Virtual clock: automatic poll recovers after 502", async () =>
 ));
 tests.Add(("Notification disabled still commits event and never replays it", async () =>
 {
-    int calls = 0, notices = 0; using var client = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage() { Content = new StringContent(valid.Replace("2098685367058612394", ++calls == 1 ? "baseline" : "new")) })));
+    int calls = 0, notices = 0; using var client = new HttpClient(new FakeHandler((_, _) => Task.FromResult(new HttpResponseMessage() { Content = new StringContent(feed.Replace("2098685367058612394", ++calls == 1 ? "baseline" : "new")) })));
     await using var s = new MonitoringService(client, new() { EnableNotification = false }, new EventProcessor(new MemoryStore<EventState>(new()), new()), new MemoryStore<RequestLedger>(new()), new());
     s.EventDetected += _ => notices++;
     await s.CheckAsync(); await s.CheckAsync(); await s.UpdateSettingsAsync(new() { EnableNotification = true }); await s.CheckAsync(); Check(notices == 0 && s.Status.Latest?.Id == "new");
@@ -241,7 +357,7 @@ tests.Add(("Log writer flushes app and error log without throwing", async () =>
 tests.Add(("Three simulated days: 864 timer cycles without duplicate notification", async () =>
 {
     var clock = new TestClock(); int calls = 0, notices = 0;
-    using var client = new HttpClient(new FakeHandler((_, _) => { Interlocked.Increment(ref calls); return Task.FromResult(new HttpResponseMessage() { Content = new StringContent(valid) }); }));
+    using var client = new HttpClient(new FakeHandler((_, _) => { Interlocked.Increment(ref calls); return Task.FromResult(new HttpResponseMessage() { Content = new StringContent(feed) }); }));
     await using var s = new MonitoringService(client, new(), new EventProcessor(new MemoryStore<EventState>(new()), new()), new MemoryStore<RequestLedger>(new()), new(), clock: clock);
     s.EventDetected += _ => notices++;
     await s.StartAsync(); await Until(() => clock.PendingTimers > 0);

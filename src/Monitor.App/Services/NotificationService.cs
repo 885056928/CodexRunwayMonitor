@@ -25,9 +25,9 @@ public sealed class NotificationService : IDisposable
     private readonly Func<AppSettings> settings;
     private readonly LoggingService log;
     private readonly TimeProvider clock;
-    private readonly Queue<ResetEvent> queue = new();
+    private readonly Queue<string> queue = new();
     private readonly HashSet<string> seen = new(StringComparer.Ordinal);
-    private readonly HashSet<string> unacknowledged = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ResetEvent> pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ITimer> reminders = new(StringComparer.Ordinal);
     private NotificationWindow? active;
     private bool disposed;
@@ -43,29 +43,82 @@ public sealed class NotificationService : IDisposable
                 ApplySettings();
                 return;
             }
-            if (!seen.Add(value.Id)) return;
-            unacknowledged.Add(value.Id);
-            queue.Enqueue(value);
+            if (!seen.Add(value.SignalKey) || !settings().ShouldNotify(value))
+            {
+                return;
+            }
+            pending.Add(value.SignalKey, value);
+            queue.Enqueue(value.SignalKey);
             ShowNext();
         });
     }
 
     public void ApplySettings()
     {
-        if (disposed || settings().EnableNotification) return;
-        // 关闭通知视为放弃本轮待提醒；重新开启时不补发已处理的旧事件。
-        ClearPending();
+        if (disposed)
+        {
+            return;
+        }
+        if (!settings().EnableNotification)
+        {
+            ClearPending();
+            return;
+        }
+        RemovePending(item => !settings().ShouldNotify(item));
+    }
+
+    public void UpdateSchedules(RecordPage page)
+    {
+        // 公告进入发放、完成或撤回后，旧阶段的重复提醒应立即失效。
+        RemovePending(item => item.IsSchedule && !page.Items.Any(current => current.IsPending && current.SignalKey == item.SignalKey));
+        if (active?.DataContext is EventViewModel { Item.IsSchedule: true } model && !pending.ContainsKey(model.Item.SignalKey))
+        {
+            // 手动关闭模式下，已失效的预告也不能挡住后续的完成提醒。
+            active.Close();
+        }
+        foreach (var current in page.Items)
+        {
+            if (pending.ContainsKey(current.SignalKey))
+            {
+                // 同一公告的译文或预计时间可能被修订，重复提醒使用最新正文。
+                pending[current.SignalKey] = current;
+                if (active?.DataContext is EventViewModel displayed && displayed.Item.SignalKey == current.SignalKey)
+                {
+                    active.DataContext = new EventViewModel(current, clock);
+                }
+            }
+        }
+    }
+
+    private void RemovePending(Func<ResetEvent, bool> shouldRemove)
+    {
+        foreach (var item in pending.Values.Where(shouldRemove).ToArray())
+        {
+            pending.Remove(item.SignalKey);
+            if (reminders.Remove(item.SignalKey, out var timer))
+            {
+                timer.Dispose();
+            }
+        }
     }
 
     private void ShowNext()
     {
-        if (disposed || active is not null || queue.Count == 0) return;
+        if (disposed || active is not null || queue.Count == 0)
+        {
+            return;
+        }
         if (!settings().EnableNotification)
         {
             ApplySettings();
             return;
         }
-        var value = queue.Dequeue();
+        var key = queue.Dequeue();
+        if (!pending.TryGetValue(key, out var value))
+        {
+            dispatcher.BeginInvoke(ShowNext);
+            return;
+        }
         try
         {
             var window = new NotificationWindow(value, settings().AutoCloseNotificationSeconds, message => log.Write(message), clock);
@@ -98,8 +151,14 @@ public sealed class NotificationService : IDisposable
     {
         if (ReferenceEquals(active, window)) active = null;
         if (disposed) return;
-        if (window.IsAcknowledged) unacknowledged.Remove(value.Id);
-        else ScheduleReminder(value);
+        if (window.IsAcknowledged)
+        {
+            pending.Remove(value.SignalKey);
+        }
+        else
+        {
+            ScheduleReminder(value);
+        }
         dispatcher.BeginInvoke(ShowNext);
     }
 
@@ -111,11 +170,17 @@ public sealed class NotificationService : IDisposable
             ApplySettings();
             return;
         }
-        if (!unacknowledged.Contains(value.Id)) return;
-        if (reminders.Remove(value.Id, out var previous)) previous.Dispose();
+        if (!pending.ContainsKey(value.SignalKey))
+        {
+            return;
+        }
+        if (reminders.Remove(value.SignalKey, out var previous))
+        {
+            previous.Dispose();
+        }
         // 每次未确认关闭后重新计时，而不是从首次弹窗起累积固定周期。
-        reminders[value.Id] = clock.CreateTimer(OnReminderTimer, value, TimeSpan.FromMinutes(ReminderIntervalMinutes), Timeout.InfiniteTimeSpan);
-        log.Write($"事件 {value.Id} 尚未确认，{ReminderIntervalMinutes} 分钟后再次提醒");
+        reminders[value.SignalKey] = clock.CreateTimer(OnReminderTimer, value, TimeSpan.FromMinutes(ReminderIntervalMinutes), Timeout.InfiniteTimeSpan);
+        log.Write($"事件 {value.SignalKey} 尚未确认，{ReminderIntervalMinutes} 分钟后再次提醒");
     }
 
     private void OnReminderTimer(object? state)
@@ -134,23 +199,29 @@ public sealed class NotificationService : IDisposable
 
     private void Repeat(ResetEvent value)
     {
-        if (disposed || !reminders.Remove(value.Id, out var timer)) return;
+        if (disposed || !reminders.Remove(value.SignalKey, out var timer))
+        {
+            return;
+        }
         timer.Dispose();
         if (!settings().EnableNotification)
         {
             ApplySettings();
             return;
         }
-        if (!unacknowledged.Contains(value.Id)) return;
+        if (!pending.ContainsKey(value.SignalKey))
+        {
+            return;
+        }
         // 重提醒复用原事件，不重新请求 API，也不改变事件持久化去重状态。
-        queue.Enqueue(value);
+        queue.Enqueue(value.SignalKey);
         ShowNext();
     }
 
     private void ClearPending()
     {
         queue.Clear();
-        unacknowledged.Clear();
+        pending.Clear();
         foreach (var timer in reminders.Values) timer.Dispose();
         reminders.Clear();
     }

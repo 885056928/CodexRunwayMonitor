@@ -8,7 +8,10 @@ public sealed record RequestLedger
 }
 public sealed record MonitorStatus(bool Running = false, bool Busy = false, DateTimeOffset? LastCheck = null,
     DateTimeOffset? LastSuccess = null, DateTimeOffset? NextCheck = null, DateTimeOffset? BlockedUntil = null,
-    string Message = "尚未检查", bool Error = false, ResetEvent? Latest = null);
+    string Message = "尚未检查", bool Error = false, ResetEvent? Latest = null)
+{
+    public RecordPage? Recent { get; init; }
+}
 
 public sealed class MonitoringService : IAsyncDisposable
 {
@@ -18,10 +21,9 @@ public sealed class MonitoringService : IAsyncDisposable
         settings.Validate(); ledger.Validate();
         this.client = client; this.settings = settings; this.processor = processor;
         this.ledgerStore = ledgerStore; this.ledger = ledger; this.log = log ?? ((_, _) => { }); this.clock = clock ?? TimeProvider.System;
-        status = new MonitorStatus(Latest: processor.State.Latest);
+        status = new MonitorStatus(Latest: processor.State.Latest) { Recent = processor.State.Recent };
     }
 
-    private const int RequestsPerWindow = 20;
     private static readonly TimeSpan RequestWindow = TimeSpan.FromHours(1);
     private static readonly TimeSpan CooldownBoundaryMargin = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan ResumeCheckInterval = TimeSpan.FromSeconds(30);
@@ -60,47 +62,54 @@ public sealed class MonitoringService : IAsyncDisposable
         }
     }
 
-    public async Task CheckAsync(CancellationToken ct = default)
+    public Task CheckAsync(CancellationToken ct = default)
     {
-        if (disposed || !await checkGate.WaitAsync(0, ct).ConfigureAwait(false)) return;
+        return CheckCoreAsync(0, ct);
+    }
+
+    private async Task CheckCoreAsync(int waitMilliseconds, CancellationToken ct)
+    {
+        if (disposed || !await checkGate.WaitAsync(waitMilliseconds, ct).ConfigureAwait(false))
+        {
+            return;
+        }
         using var request = CancellationTokenSource.CreateLinkedTokenSource(ct, shutdown.Token);
-        lock (sync) activeRequest = request;
+        lock (sync)
+        {
+            activeRequest = request;
+        }
         try
         {
             request.Token.ThrowIfCancellationRequested();
-            var now = clock.GetUtcNow();
-            var recent = ledger.Requests.Where(t => t > now - RequestWindow).Order().ToList();
-            var blocked = ledger.CooldownUntil;
-            if (recent.Count >= RequestsPerWindow && (blocked is null || recent[0] + RequestWindow + CooldownBoundaryMargin > blocked))
-                blocked = recent[0] + RequestWindow + CooldownBoundaryMargin;
-            if (blocked > now)
+            Change(s => s with { Busy = true });
+            var blocked = await ReserveRequestAsync(request.Token).ConfigureAwait(false);
+            if (blocked.HasValue)
             {
                 Change(s => s with { BlockedUntil = blocked, Message = $"请求冷却中，可检查时间：{blocked.Value.ToLocalTime():HH:mm:ss}", Error = false });
                 return;
             }
-
-            Change(s => s with { Busy = true, BlockedUntil = null, Message = "正在检查…", Error = false });
-            recent.Add(now);
-            var reserved = new RequestLedger
-            {
-                Requests = recent
-            };
-            // 先持久化本次额度占用再请求网络；重启后也不能重复使用已消耗的额度。
-            await ledgerStore.SaveAsync(reserved, request.Token).ConfigureAwait(false);
-            ledger = reserved;
-            Change(s => s with { LastCheck = now });
-            log("发起 API 请求 GET /records/latest?kind=reset_completed", false);
-            var api = new ApiService(client, new Uri(settings.ApiBaseUrl), TimeSpan.FromSeconds(settings.RequestTimeoutSeconds));
-            var value = await api.GetLatestAsync(request.Token).ConfigureAwait(false);
+            Change(s => s with { LastCheck = clock.GetUtcNow(), BlockedUntil = null, Message = "正在检查…", Error = false });
+            log("发起 API 请求 GET /records?kind=all&page=1&pageSize=10&lang=zh-CN", false);
+            var page = await CreateApi().GetPageAsync(1, request.Token).ConfigureAwait(false);
             request.Token.ThrowIfCancellationRequested();
-            bool notify = value is not null && await processor.ProcessAsync(value, settings.FirstRunSilent, request.Token).ConfigureAwait(false);
-            log(value is null ? "HTTP 200，无匹配记录" : notify ? "HTTP 200，检测到新事件" : "HTTP 200，已建立基线或重复/历史事件", false);
-            Change(s => s with { LastSuccess = clock.GetUtcNow(), Latest = processor.State.Latest, Error = false, Message = value is null ? "连接正常，暂无完成记录" : notify ? "检测到新的重置完成事件" : "连接正常，事件已处理" });
-            if (notify && settings.EnableNotification)
+            var notices = await processor.ProcessPageAsync(page, settings.FirstRunSilent, request.Token).ConfigureAwait(false);
+            var message = notices.Count > 0 ? $"检测到 {notices.Count} 条新动态" :
+                page.Items.Length == 0 ? "连接正常，暂无公开记录" : "连接正常，已同步最新动态";
+            log("HTTP 200，" + message, false);
+            Change(s => s with
             {
+                LastSuccess = clock.GetUtcNow(), Latest = processor.State.Latest, Recent = processor.State.Recent,
+                Error = false, Message = message
+            });
+            foreach (var value in notices)
+            {
+                if (!settings.ShouldNotify(value))
+                {
+                    continue;
+                }
                 try
                 {
-                    EventDetected?.Invoke(value!);
+                    EventDetected?.Invoke(value);
                 }
                 catch (Exception e)
                 {
@@ -117,19 +126,7 @@ public sealed class MonitoringService : IAsyncDisposable
         {
             if (e is ApiException { StatusCode: 429 } limited)
             {
-                ledger = ledger with
-                {
-                    CooldownUntil = clock.GetUtcNow() + (limited.RetryAfter ?? TimeSpan.FromMinutes(5))
-                };
-                Change(s => s with { BlockedUntil = ledger.CooldownUntil });
-                try
-                {
-                    await ledgerStore.SaveAsync(ledger, shutdown.Token).ConfigureAwait(false);
-                }
-                catch (Exception saveError)
-                {
-                    log("限流状态保存失败：" + saveError, true);
-                }
+                await ApplyCooldownAsync(limited).ConfigureAwait(false);
             }
 
             var message = e switch
@@ -146,8 +143,92 @@ public sealed class MonitoringService : IAsyncDisposable
         finally
         {
             lock (sync)
+            {
                 activeRequest = null;
+            }
             Change(s => s with { Busy = false });
+            checkGate.Release();
+        }
+    }
+
+    private ApiService CreateApi()
+    {
+        return new ApiService(client, new Uri(settings.ApiBaseUrl), TimeSpan.FromSeconds(settings.RequestTimeoutSeconds));
+    }
+
+    private async Task<DateTimeOffset?> ReserveRequestAsync(CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var recent = ledger.Requests.Where(t => t > now - RequestWindow).Order().ToList();
+        var blocked = ledger.CooldownUntil;
+        if (recent.Count >= AppSettings.RequestsPerHour && (blocked is null || recent[0] + RequestWindow + CooldownBoundaryMargin > blocked))
+        {
+            blocked = recent[0] + RequestWindow + CooldownBoundaryMargin;
+        }
+        if (blocked > now)
+        {
+            return blocked;
+        }
+
+        recent.Add(now);
+        var reserved = new RequestLedger
+        {
+            Requests = recent
+        };
+        // 先持久化本次额度占用再请求网络；重启后也不能重复使用已消耗的额度。
+        await ledgerStore.SaveAsync(reserved, ct).ConfigureAwait(false);
+        ledger = reserved;
+        return null;
+    }
+
+    private async Task ApplyCooldownAsync(ApiException limited)
+    {
+        ledger = ledger with
+        {
+            CooldownUntil = clock.GetUtcNow() + (limited.RetryAfter ?? TimeSpan.FromMinutes(5))
+        };
+        Change(s => s with { BlockedUntil = ledger.CooldownUntil });
+        try
+        {
+            await ledgerStore.SaveAsync(ledger, shutdown.Token).ConfigureAwait(false);
+        }
+        catch (Exception saveError)
+        {
+            log("限流状态保存失败：" + saveError, true);
+        }
+    }
+
+    // 翻页共用同一请求锁、滚动额度与冷却记录，历史结果不进入监控基线或通知队列。
+    public async Task<RecordPage> GetHistoryAsync(int page, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
+        ObjectDisposedException.ThrowIf(disposed, this);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct, shutdown.Token);
+        await checkGate.WaitAsync(request.Token).ConfigureAwait(false);
+        try
+        {
+            lock (sync)
+            {
+                activeRequest = request;
+            }
+            var blocked = await ReserveRequestAsync(request.Token).ConfigureAwait(false);
+            if (blocked.HasValue)
+            {
+                throw new ApiException($"请求冷却中，请在 {blocked.Value.ToLocalTime():HH:mm:ss} 后重试");
+            }
+            return await CreateApi().GetPageAsync(page, request.Token).ConfigureAwait(false);
+        }
+        catch (ApiException error) when (error.StatusCode == 429)
+        {
+            await ApplyCooldownAsync(error).ConfigureAwait(false);
+            throw;
+        }
+        finally
+        {
+            lock (sync)
+            {
+                activeRequest = null;
+            }
             checkGate.Release();
         }
     }
@@ -180,7 +261,8 @@ public sealed class MonitoringService : IAsyncDisposable
         {
             while (!ct.IsCancellationRequested)
             {
-                await CheckAsync(ct).ConfigureAwait(false);
+                // 定时轮询遇到用户翻页时等待本次查询结束，避免丢掉本轮检查。
+                await CheckCoreAsync(Timeout.Infinite, ct).ConfigureAwait(false);
                 var next = clock.GetUtcNow().AddMinutes(settings.CheckIntervalMinutes);
                 if (Status.BlockedUntil > next)
                     next = Status.BlockedUntil.Value;
