@@ -6,6 +6,12 @@
 
 ## 直接运行
 
+**[下载 V1.1.0 单文件版（Windows x64）](https://github.com/885056928/CodexRunwayMonitor/releases/download/V1.1.0/CodexRunwayMonitor-V1.1.0-win-x64.exe)**
+
+下载后双击 EXE 即可启动，无需解压或另装 .NET。升级前请从托盘退出旧版。使用同一 Windows 用户时，程序会沿用本机的设置、历史记录和提醒状态。单文件版不内置使用统计服务器地址或接入码。如已配置使用统计，请保留 EXE 同目录的 `usage-endpoint.json`。若已开启开机启动且程序路径变化，请在新版设置中重新开关该选项。
+
+## 从源码运行目录版
+
 源码仓库：[885056928/CodexRunwayMonitor](https://github.com/885056928/CodexRunwayMonitor)。仓库保留源码、图标、测试和部署模板，不包含发布产物、运行日志或真实统计密钥。从仓库首次下载后，需要在 Windows 安装 .NET 10 SDK，再在项目根目录执行 `.\tools\publish-usage.ps1` 生成可运行程序。
 
 1. 打开 `artifacts/usage-client` 文件夹。
@@ -162,6 +168,12 @@ dotnet run --project tests/Monitor.Tests -c Release -- --live
 
 ```powershell
 .\tools\publish-client.ps1
+```
+
+单独生成用于公开分发的 Windows x64 单文件版时，请使用独立输出目录，仅分发其中的 EXE。目录版继续使用上面的发布脚本。
+
+```powershell
+dotnet publish src/Monitor.App/Monitor.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=None -o artifacts/single-file
 ```
 
 发布脚本回归测试（仅使用临时文件和模拟编译器，不启动真实客户端或访问服务器）：

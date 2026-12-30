@@ -73,7 +73,7 @@ public sealed class AppController : IAsyncDisposable
             var identityStore = new JsonStore<Guid>(Path.Combine(dataDirectory, "usage-client.json"), Guid.NewGuid,
                 id => { if (id == Guid.Empty) throw new ArgumentException("统计设备标识不能为空。"); }, Warning, InvalidContent);
             var reporter = new UsageReporter(usageClient, identityStore, usageEndpoint,
-                typeof(AppController).Assembly.GetName().Version?.ToString() ?? "1.0.0", log.Write);
+                typeof(AppController).Assembly.GetName().Version?.ToString() ?? "1.1.0", log.Write);
             var controller = new AppController(client, store, log, settings, monitor, dispatcher, usageClient, reporter, usageEndpoint.IsConfigured);
             if (warnings.Count > 0)
                 controller.ViewModel.SetFeedback(string.Join("；", warnings));

@@ -2,12 +2,20 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>CodexRunwayMonitor</AssemblyName><ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.1.0</Version>
     <ApplicationIcon>Resources/AppIcon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../Monitor.Core/Monitor.Core.csproj" /></ItemGroup>
   <ItemGroup>
     <Resource Include="Resources/AppIcon.ico" />
     <Resource Include="Resources/AppIcon.png" />
   </ItemGroup>
-  <ItemGroup><None Update="usage-endpoint.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <!-- 公开单文件版不携带部署配置，仍可读取用户放在程序旁边的配置文件。 -->
+  <ItemGroup Condition="'$(PublishSingleFile)' != 'true'">
+    <None Update="usage-endpoint.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
