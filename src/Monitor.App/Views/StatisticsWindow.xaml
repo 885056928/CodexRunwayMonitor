@@ -112,30 +112,38 @@
                         <Border Style="{StaticResource Metric}" BorderThickness="0">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Muted}" Text="自动重置次数" />
-                                <TextBlock Style="{StaticResource Number}" Text="{Binding Data.ResetCount}" Foreground="{StaticResource Automatic}" />
+                                <WrapPanel>
+                                    <TextBlock Style="{StaticResource Number}" Text="{Binding Data.ResetCount}" Foreground="{StaticResource Automatic}" />
+                                    <TextBlock Style="{StaticResource Muted}" VerticalAlignment="Bottom" Margin="8,0,0,2"
+                                               Text="{Binding Data.ReferenceResetCount, StringFormat=按公告 {0} 次}" />
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Metric}">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource Muted}" Text="重置卡发放次数" />
-                                <TextBlock Style="{StaticResource Number}" Text="{Binding Data.CardCount}" Foreground="{StaticResource Card}" />
+                                <WrapPanel>
+                                    <TextBlock Style="{StaticResource Number}" Text="{Binding Data.CardCount}" Foreground="{StaticResource Card}" />
+                                    <TextBlock Style="{StaticResource Muted}" VerticalAlignment="Bottom" Margin="8,0,0,2"
+                                               Text="{Binding Data.ReferenceCardCount, StringFormat=按公告 {0} 次}" />
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Metric}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource Muted}" Text="最大间隔" />
+                                <TextBlock Style="{StaticResource Muted}" Text="{Binding MaximumLabel}" />
                                 <TextBlock Style="{StaticResource Number}" Text="{Binding Maximum}" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Metric}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource Muted}" Text="最小间隔" />
+                                <TextBlock Style="{StaticResource Muted}" Text="{Binding MinimumLabel}" />
                                 <TextBlock Style="{StaticResource Number}" Text="{Binding Minimum}" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Metric}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource Muted}" Text="中位间隔" />
+                                <TextBlock Style="{StaticResource Muted}" Text="{Binding MedianLabel}" />
                                 <TextBlock Style="{StaticResource Number}" Text="{Binding Median}" />
                             </StackPanel>
                         </Border>

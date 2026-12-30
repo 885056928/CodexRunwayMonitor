@@ -301,8 +301,8 @@ internal static class Program
         pages.Enqueue($$$"""
             {"ok":true,"data":{"page":1,"hasNext":true,"items":[
               {"id":"manual:1","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(0,7,32)}}}","relatedRecordIds":["a"]},
-              {"id":"2","kind":"reset_completed","resetType":"banked","effectiveAt":"{{{Stamp(-3,12)}}}"},
-              {"id":"3","kind":"reset_completed","resetType":"global","effectiveAt":"{{{Stamp(-6,8)}}}"},
+              {"id":"2","kind":"reset_completed","resetType":"banked","effectiveAt":null,"announcedAt":"{{{Stamp(-3,12)}}}"},
+              {"id":"3","kind":"reset_completed","resetType":"global","effectiveAt":null,"announcedAt":"{{{Stamp(-5,8)}}}"},
               {"id":"4","kind":"reset_completed","resetType":"global_and_banked","effectiveAt":"{{{Stamp(-14,9)}}}"}
             ]}}
             """);
@@ -335,10 +335,16 @@ internal static class Program
         var model = (StatisticsViewModel)window.DataContext;
         window.Show();
         await Until(() => !model.IsBusy);
-        Check(model.Data is { ResetCount: 6, CardCount: 3 } && model.Days.Length == 42 &&
+        Check(model.Data is { ResetCount: 6, CardCount: 4, ReferenceResetCount: 1, ReferenceCardCount: 2 } && model.Days.Length == 42 &&
             model.SelectedDay is { HasReset: true, HasSchedule: true } && controller.Monitor.Status.Latest is null,
             "Statistics collects paged records without changing monitoring state");
+        Check(model.LastCard.Contains("参考时间") && !model.LastReset.Contains("参考时间") &&
+            model.MinimumLabel.Contains("参考") && !model.MaximumLabel.Contains("参考"),
+            "Only metrics that use an announcement time display the reference label");
         var timeline = model.Details;
+        var reference = timeline.Single(detail => detail.Post.Item.Id == "2");
+        Check(reference.Status == "已确认发卡" && reference.Timing.Contains("参考时间 12:00:00") &&
+            reference.Timing.Contains("实际时间未知"), "A completed card announcement is counted without claiming an actual receipt time");
         Check(timeline.Length == 10 && timeline[^1].Date == model.Data!.Start && timeline[^1].Post.Item.Id == "boundary" &&
             timeline.Select(item => item.Date).SequenceEqual(timeline.Select(item => item.Date).OrderDescending()),
             "Timeline spans the inclusive 90-day window, including undated completions by announcement date");
@@ -359,7 +365,9 @@ internal static class Program
         model.PreviousCommand.Execute(null);
         Check(model.NextCommand.CanExecute(null), "Calendar navigates to the previous month");
         model.LastCardCommand.Execute(null);
-        Check(model.SelectedDay!.HasCard && model.Details == timeline, "Last card navigates the calendar without filtering the timeline");
+        Check(model.SelectedDay!.HasCard && model.SelectedDay.Hint.Contains("发卡 1 次") && model.SelectedDay.Hint.Contains("含参考时间") &&
+            model.SelectedDay.Date == reference.Date && model.Details == timeline,
+            "Last reference card opens the marked announcement date without filtering the timeline");
         model.TodayCommand.Execute(null);
         Check(model.SelectedDay.IsToday && model.SelectedDay.Entries.Length == 0 && model.Details == timeline,
             "An empty day leaves the timeline visible");

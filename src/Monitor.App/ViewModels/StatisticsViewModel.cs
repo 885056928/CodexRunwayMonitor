@@ -29,11 +29,14 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
     public ResetStatistics? Data { get; private set; }
     public bool HasData => Data is not null;
     public string Range => Data is null ? "近 90 天　·　北京时间" : $"近 90 天　{Data.Start:yyyy.MM.dd} — {Data.Today:yyyy.MM.dd}　·　北京时间";
+    public string MaximumLabel => Data?.MaximumIsReference == true ? "最大间隔（参考）" : "最大间隔";
+    public string MinimumLabel => Data?.MinimumIsReference == true ? "最小间隔（参考）" : "最小间隔";
+    public string MedianLabel => Data?.MedianIsReference == true ? "中位间隔（参考）" : "中位间隔";
     public string Maximum => Duration(Data?.Maximum);
     public string Minimum => Duration(Data?.Minimum);
     public string Median => Duration(Data?.Median);
-    public string LastReset => Data?.LastReset?.ToString("yyyy-MM-dd  HH:mm") ?? "暂无记录";
-    public string LastCard => Data?.LastCard?.ToString("yyyy-MM-dd  HH:mm") ?? "暂无记录";
+    public string LastReset => LastTime(Data?.LastReset, Data?.LastResetIsReference == true);
+    public string LastCard => LastTime(Data?.LastCard, Data?.LastCardIsReference == true);
     public string Status { get; private set; } = "正在读取重置记录…";
     public bool HasError { get; private set; }
     public bool IsBusy { get; private set; }
@@ -169,6 +172,10 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
             .ToArray();
         var selection = SelectedDay?.Date ?? Details.FirstOrDefault()?.Date ?? statistics.Today;
         Status = $"更新于 {statistics.AsOf:MM/dd HH:mm}　·　间隔按相邻两次自动重置计算，预告不计入次数";
+        if (statistics.ReferenceResetCount + statistics.ReferenceCardCount > 0)
+        {
+            Status += "。参考时间取自完成公告。";
+        }
         SelectDate(selection > statistics.Today ? statistics.Today : selection);
         Notify(string.Empty);
         LastResetCommand.NotifyCanExecuteChanged();
@@ -239,11 +246,30 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
         SelectDate(DateOnly.FromDateTime(Data!.LastCard!.Value.DateTime));
     }
 
+    private static string LastTime(DateTimeOffset? time, bool isReference)
+    {
+        if (!time.HasValue)
+        {
+            return "暂无记录";
+        }
+        return isReference ? $"{time:yyyy-MM-dd  HH:mm:ss}（参考时间）" : $"{time:yyyy-MM-dd  HH:mm}";
+    }
+
     private static string Duration(TimeSpan? duration)
     {
         if (duration is not { } value)
         {
             return "—";
+        }
+        if (value == TimeSpan.Zero)
+        {
+            return "0 秒";
+        }
+        // 含秒的长间隔采用时分秒格式，窄窗口也能在同一行读完。
+        if (value.Seconds > 0)
+        {
+            var days = value.Days > 0 ? $"{value.Days} 天 " : "";
+            return $"{days}{value.Hours:00}:{value.Minutes:00}:{value.Seconds:00}";
         }
         var text = value.Days > 0 ? $"{value.Days} 天 " : "";
         if (value.Hours > 0)
@@ -253,10 +279,6 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
         if (value.Minutes > 0)
         {
             text += $"{value.Minutes} 分 ";
-        }
-        if (value.Seconds > 0)
-        {
-            text += $"{value.Seconds} 秒";
         }
         return text.Length == 0 ? "不足 1 秒" : text.TrimEnd();
     }
@@ -295,10 +317,11 @@ public sealed class StatisticsDay
     public bool HasCard => Entries.Any(e => e.IsCard);
     public bool HasSchedule => Entries.Any(e => e.Item.IsSchedule);
     public bool HasOther => Entries.Any(e => !e.Item.IsSchedule && !e.IsCard && !e.IsAutomatic);
-    public string Hint => $"{Date:yyyy-MM-dd}　自动重置 {Count(true)} 次，发卡 {Count(false)} 次，预告 {Entries.Count(e => e.Item.IsSchedule)} 条";
+    public string Hint => $"{Date:yyyy-MM-dd}　自动重置 {Count(true)} 次，发卡 {Count(false)} 次，预告 {Entries.Count(e => e.Item.IsSchedule)} 条" +
+        (Entries.Any(e => e.ReferenceTime.HasValue) ? "（含参考时间）" : "");
 
     private int Count(bool automatic)
     {
-        return Entries.Where(e => automatic ? e.IsAutomatic : e.IsCard).Select(e => e.ActualTime).Distinct().Count();
+        return Entries.Where(e => automatic ? e.IsAutomatic : e.IsCard).DistinctBy(e => e.CountKey).Count();
     }
 }

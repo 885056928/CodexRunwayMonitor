@@ -294,7 +294,7 @@ tests.Add(("Closing history cancels its HTTP call and releases the gate for poll
     await Until(() => service.Status.LastSuccess.HasValue);
     Check(service.Status.Latest?.Id == "2098685367058612394" && !service.Status.Error);
 }));
-tests.Add(("Statistics uses 90 Beijing dates, distinguishes cards and ignores announcements without an actual time", () =>
+tests.Add(("Statistics uses 90 Beijing dates and counts completed announcements with missing actual times", () =>
 {
     var start = new DateTimeOffset(2026, 10, 2, 0, 0, 0, TimeSpan.FromHours(8));
     var now = start.AddDays(89).AddHours(12);
@@ -305,14 +305,62 @@ tests.Add(("Statistics uses 90 Beijing dates, distinguishes cards and ignores an
         Event("before") with { EffectiveAt = start.AddTicks(-1) },
         Event("future") with { EffectiveAt = now.AddSeconds(1) },
         Event("pending") with { Kind = "reset_scheduled", AnnouncedAt = now, EffectiveAt = now.AddDays(1) },
-        Event("missing") with { AnnouncedAt = now },
+        Event("missing") with { AnnouncedAt = now.AddHours(-2) },
         Event("card") with { ResetType = "banked", EffectiveAt = now.AddHours(-1) },
         Event("duplicate") with { EffectiveAt = now }
     ], now);
     Check(statistics.Start == new DateOnly(2026, 10, 2) && statistics.Days[statistics.Start].Single().IsAutomatic);
-    Check(statistics.ResetCount == 2 && statistics.CardCount == 2 && statistics.LastReset == now && statistics.LastCard == now);
-    Check(statistics.Minimum == now - start && statistics.Maximum == statistics.Median && statistics.Median == now - start);
+    Check(statistics.ResetCount == 3 && statistics.CardCount == 2 && statistics.LastReset == now && statistics.LastCard == now);
+    Check(statistics.ReferenceResetCount == 1 && statistics.ReferenceCardCount == 0 && !statistics.LastResetIsReference);
+    Check(statistics.Minimum == TimeSpan.FromHours(2) && statistics.Maximum == now.AddHours(-2) - start &&
+        statistics.Median == (now - start) / 2 && statistics.MinimumIsReference && statistics.MaximumIsReference && statistics.MedianIsReference);
     Check(statistics.Days[statistics.Today].Count() == 5);
+    return Task.CompletedTask;
+}));
+tests.Add(("A dated completion supersedes a reference and future or undated records never inflate the totals", () =>
+{
+    var now = new DateTimeOffset(2026, 12, 30, 9, 50, 0, TimeSpan.FromHours(8));
+    var reference = Event("announcement") with
+    {
+        AnnouncedAt = now.AddMinutes(-5),
+        Raw = System.Text.Json.JsonSerializer.SerializeToElement(new { signalId = "same" })
+    };
+    var actual = reference with { Id = "actual", EffectiveAt = now.AddDays(-1) };
+    var stats = new ResetStatistics([
+        reference, actual, actual,
+        Event("future") with { EffectiveAt = now.AddHours(1), AnnouncedAt = now },
+        Event("future-post") with { AnnouncedAt = now.AddSeconds(1) },
+        Event("no-date"),
+        Event("preview") with { Kind = "reset_scheduled", AnnouncedAt = now },
+        Event("too-old") with { EffectiveAt = now.AddDays(-100), AnnouncedAt = now }
+    ], now);
+    Check(stats.ResetCount == 1 && stats.ReferenceResetCount == 0 && stats.LastReset == actual.EffectiveAt);
+    Check(!stats.Days[stats.Today].Any(entry => entry.IsAutomatic));
+    return Task.CompletedTask;
+}));
+tests.Add(("Recent banked announcement and combined reference use Beijing dates and stable signal identities", () =>
+{
+    var now = new DateTimeOffset(2026, 12, 30, 9, 50, 0, TimeSpan.FromHours(8));
+    var banked = Event("card") with
+    {
+        ResetType = "banked",
+        AnnouncedAt = new DateTimeOffset(2026, 11, 26, 7, 26, 16, TimeSpan.Zero),
+        Raw = System.Text.Json.JsonSerializer.SerializeToElement(new { signalId = "card-signal" })
+    };
+    var first = now.AddDays(-89).Date;
+    var boundary = new DateTimeOffset(first, now.Offset).ToUniversalTime();
+    var stats = new ResetStatistics([
+        banked, banked with { Id = "replacement" },
+        Event("old-card") with { ResetType = "banked", EffectiveAt = now.AddDays(-47) },
+        Event("combined") with { ResetType = "global_and_banked", AnnouncedAt = boundary },
+        Event("same-time") with { AnnouncedAt = boundary },
+        Event("outside") with { AnnouncedAt = boundary.AddTicks(-1) }
+    ], now);
+    Check(stats.ResetCount == 2 && stats.ReferenceResetCount == 2 && stats.CardCount == 3 && stats.ReferenceCardCount == 2);
+    Check(stats.LastCardIsReference && stats.LastCard?.Hour == 15 && stats.LastCard == banked.AnnouncedAt);
+    Check(stats.Days[stats.Start].Count(entry => entry.IsAutomatic) == 2 && stats.LastResetIsReference);
+    var latest = stats.Days[new DateOnly(2026, 11, 26)].Single();
+    Check(latest.IsCard && latest.ActualTime is null && latest.ReferenceTime == banked.AnnouncedAt);
     return Task.CompletedTask;
 }));
 tests.Add(("Intervals include same-day resets, deduplicate signals and average the two middle durations", () =>

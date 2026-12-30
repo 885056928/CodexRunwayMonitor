@@ -24,7 +24,7 @@ public sealed class StatisticsDetail
             "elapsed" => "重置预告 · 已过期，待确认",
             "pending" when item.IsRollingOut => "重置预告 · 正在发放",
             _ => "重置预告"
-        } : entry.ActualTime is null ? "完成公告 · 未计入统计" :
+        } : entry.CountedAt is null ? "完成公告 · 未计入统计" :
             entry.IsCard && !entry.IsAutomatic ? "已确认发卡" : "已确认重置";
 
         // 人工核实记录可能没有独立帖子。只引用接口明确关联的排期，保留原帖的来源和发布时间。
@@ -43,9 +43,16 @@ public sealed class StatisticsDetail
         }
         else
         {
-            Timing = entry.ActualTime is { } time
-                ? $"{(item.ResetType == "banked" ? "发放" : "到账")}时间 {time:HH:mm}（北京时间）"
-                : item.EffectiveAt is null ? "来源未提供实际时间" : "来源标记的实际时间尚未到达";
+            if (entry.ReferenceTime is { } reference)
+            {
+                Timing = $"参考时间 {reference:HH:mm:ss}（完成公告，实际时间未知）";
+            }
+            else
+            {
+                Timing = entry.ActualTime is { } time
+                    ? $"{(item.ResetType == "banked" ? "发放" : "到账")}时间 {time:HH:mm}（北京时间）"
+                    : item.EffectiveAt is null ? "来源未提供实际时间和公告时间" : "来源标记的实际时间尚未到达";
+            }
             if (entry.VerifiedAt is { } verified)
             {
                 Timing += $" · 核实于 {Beijing(verified):MM/dd HH:mm}";
