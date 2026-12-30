@@ -397,16 +397,17 @@ internal static class Program
             "Selecting a calendar cell scrolls to its record and preserves the entire expanded timeline");
         await Render(window, Path.Combine(output, "statistics-jump.png"));
 
-        // 滚到另一月的卡片中间，日历联动不能反向将卡片拉回顶部。
+        // 上条记录只露出一小截时应切换到面积最大的记录，日历联动不能反向拉动列表。
         var earlier = timeline.Single(detail => detail.Post.Item.Id == "6");
         var earlierCard = (FrameworkElement)list.ItemContainerGenerator.ContainerFromItem(earlier);
-        var readingOffset = earlierCard.TranslatePoint(new Point(), list).Y + 25;
+        var cardTop = earlierCard.TranslatePoint(new Point(), list).Y;
+        var readingOffset = cardTop - 8;
         scroll.ScrollToVerticalOffset(readingOffset);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Check(model.SelectedDay is { InMonth: true } selected && selected.Date == earlier.Date &&
             calendar.SelectedItem == selected && model.Month == earlier.Date.ToString("yyyy 年 M 月") &&
             earlier.IsSelectedDate && Math.Abs(scroll.VerticalOffset - readingOffset) < 2 && original.IsExpanded &&
-            model.Details == timeline, "Scrolling across months selects the visible date without snapping back");
+            model.Details == timeline, "A sliver of the previous record does not block selection of the largest record across months");
         var sameMonth = model.Days;
         scroll.ScrollToVerticalOffset(readingOffset + 10);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -414,12 +415,43 @@ internal static class Program
             "Reading within a card keeps the calendar and the exact scroll position");
         scroll.ScrollToBottom();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(earlier.IsSelectedDate && calendar.SelectedItem == model.SelectedDay && !timeline[^1].IsSelectedDate,
+            "The largest visible card still determines the date at the end of the list");
+
+        // 缩小可视区后，同样滚到底部，面积最大的记录变成最后一条。
+        scroll.Height = 160;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        scroll.ScrollToBottom();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Check(model.SelectedDay?.Date == timeline[^1].Date && calendar.SelectedItem == model.SelectedDay &&
-            timeline[^1].IsSelectedDate, "Scrolling to the end selects the oldest visible date");
+            timeline[^1].IsSelectedDate, "The oldest date is selected when its card occupies most of the viewport");
+
+        // 让相邻两条记录各占一半，分别从两侧滚到分界位置。
+        var split = cardTop - scroll.ViewportHeight / 2;
+        var preceding = timeline.Single(detail => detail.Post.Item.Id == "5");
+        scroll.ScrollToVerticalOffset(split + 2);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(earlier.IsSelectedDate, "The lower card wins as soon as it occupies more visible space");
+        scroll.ScrollToVerticalOffset(split);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(earlier.IsSelectedDate, "An equal split keeps the selected lower card");
+        scroll.ScrollToVerticalOffset(split - 2);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(preceding.IsSelectedDate, "The upper card wins as soon as it occupies more visible space");
+        scroll.ScrollToVerticalOffset(split);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(preceding.IsSelectedDate, "An equal split also keeps the selected upper card");
+        // 先回到跨月记录，再让发卡记录独占大部分可视区，避免同时完整显示多条等高记录。
+        scroll.ScrollToVerticalOffset(cardTop + 25);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(earlier.IsSelectedDate && calendar.SelectedItem == model.SelectedDay,
+            "The calendar follows the record when scrolling inside the longer card");
         scroll.ScrollToVerticalOffset(offset);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
         Check(model.SelectedDay?.Date == reference.Date && calendar.SelectedItem == model.SelectedDay &&
             reference.IsSelectedDate, "Scrolling up restores the corresponding more recent month and day");
+        scroll.ClearValue(FrameworkElement.HeightProperty);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
 
         while (model.Days.All(d => !d.InMonth || d.Date != timeline[^2].Date) && model.PreviousCommand.CanExecute(null))
         {

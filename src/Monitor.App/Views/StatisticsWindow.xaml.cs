@@ -76,31 +76,58 @@ public partial class StatisticsWindow : Window
             return;
         }
 
-        // 到底时最早一条记录可能无法顶对齐，其余位置跟随顶部正在阅读的卡片。
-        var date = model.Details[^1].Date;
-        if (e.VerticalOffset < DetailsScroll.ScrollableHeight)
+        var viewport = new Rect(e.HorizontalOffset, e.VerticalOffset, e.ViewportWidth, e.ViewportHeight);
+        var detail = FindMostVisibleDetail(viewport);
+        if (detail is null || detail.IsSelectedDate)
         {
-            for (var i = 0; i < model.Details.Length; i++)
-            {
-                if (DetailsList.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement card &&
-                    card.TranslatePoint(new Point(0, card.ActualHeight), DetailsList).Y > e.VerticalOffset)
-                {
-                    date = model.Details[i].Date;
-                    break;
-                }
-            }
+            return;
         }
 
         // 仅同步选中项，禁止选择通知反向触发滚动，否则读到卡片中部时会跳回首条。
         updatingCalendar = true;
         try
         {
-            model.SelectTimelineDate(date);
+            model.SelectTimelineDate(detail.Date);
         }
         finally
         {
             updatingCalendar = false;
         }
+    }
+
+    private StatisticsDetail? FindMostVisibleDetail(Rect viewport)
+    {
+        StatisticsDetail? best = null;
+        var largestArea = 0d;
+        for (var i = 0; i < model.Details.Length; i++)
+        {
+            if (DetailsList.ItemContainerGenerator.ContainerFromIndex(i) is not FrameworkElement card)
+            {
+                continue;
+            }
+
+            // 原文展开后各条高度不同，只计算实际落在可视区内的部分，列表末尾也遵循同一规则。
+            var bounds = new Rect(card.TranslatePoint(new Point(), DetailsList), card.RenderSize);
+            if (bounds.Top >= viewport.Bottom)
+            {
+                break;
+            }
+            var visible = Rect.Intersect(bounds, viewport);
+            if (visible.IsEmpty || visible.Width <= 0 || visible.Height <= 0)
+            {
+                continue;
+            }
+
+            var area = visible.Width * visible.Height;
+            var detail = model.Details[i];
+            // 面积相同时优先保留当前日期，否则按列表顺序选择，避免临界位置反复切换。
+            if (area > largestArea || (area == largestArea && detail.IsSelectedDate))
+            {
+                best = detail;
+                largestArea = area;
+            }
+        }
+        return best;
     }
 
     private void OnClosed(object? sender, EventArgs e)
