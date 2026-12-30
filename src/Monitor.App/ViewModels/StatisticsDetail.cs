@@ -1,10 +1,11 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Windows.Media;
 using static Monitor.Core.ResetStatistics;
 
 namespace Monitor.App;
 
-public sealed class StatisticsDetail
+public sealed class StatisticsDetail : INotifyPropertyChanged
 {
     public StatisticsDetail(ResetDayEntry entry, DateOnly date)
     {
@@ -60,6 +61,21 @@ public sealed class StatisticsDetail
         }
     }
 
+    private bool isSelectedDate;
+    public bool IsSelectedDate
+    {
+        get => isSelectedDate;
+        internal set
+        {
+            if (isSelectedDate != value)
+            {
+                isSelectedDate = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelectedDate)));
+            }
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
     public DateOnly Date { get; }
     public Brush Accent { get; }
     public string Title { get; }

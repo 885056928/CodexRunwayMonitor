@@ -44,6 +44,23 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
     public StatisticsDay[] Days { get; private set; } = [];
     public StatisticsDetail[] Details { get; private set; } = [];
     public bool IsEmpty => Details.Length == 0;
+    public string TimelineSummary
+    {
+        get
+        {
+            var total = $"共 {Details.Length} 条";
+            if (SelectedDay is not { } day || Data is null)
+            {
+                return total;
+            }
+            if (day.Date < Data.Start)
+            {
+                return $"{day.Date:MM/dd} 超出范围 · {total}";
+            }
+            return day.Entries.Length == 0 ? $"{day.Date:MM/dd} 暂无记录 · {total}" : total;
+        }
+    }
+
     public StatisticsDay? SelectedDay
     {
         get => selectedDay;
@@ -53,8 +70,7 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
             {
                 return;
             }
-            selectedDay = value;
-            Notify(nameof(SelectedDay));
+            SetSelectedDay(value);
         }
     }
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -164,7 +180,7 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
     private void Show(ResetStatistics statistics)
     {
         Data = statistics;
-        // 时间线只随统计快照更新。切换日历时保留正在阅读的公告、原文展开状态和滚动位置。
+        // 只有统计快照更新才重建列表。选中日期只改变定位和高亮，保留完整时间线和原文展开状态。
         Details = statistics.Days
             .Where(day => day.Key >= statistics.Start && day.Key <= statistics.Today)
             .OrderByDescending(day => day.Key)
@@ -182,7 +198,18 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
         LastCardCommand.NotifyCanExecuteChanged();
     }
 
-    private void SelectDate(DateOnly date)
+    private void SetSelectedDay(StatisticsDay? day)
+    {
+        selectedDay = day;
+        foreach (var detail in Details)
+        {
+            detail.IsSelectedDate = detail.Date == day?.Date;
+        }
+        Notify(nameof(SelectedDay));
+        Notify(nameof(TimelineSummary));
+    }
+
+    private void SelectDate(DateOnly date, bool selectDay = true)
     {
         if (Data is null)
         {
@@ -193,7 +220,8 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
         Days = Enumerable.Range(0, 42).Select(i => new StatisticsDay(first.AddDays(i), month, Data)).ToArray();
         Notify(nameof(Month));
         Notify(nameof(Days));
-        SelectedDay = Days.Single(day => day.Date == date);
+        // 翻月只更新日历，避免擅自定位到月初或月末的一条动态。
+        SetSelectedDay(selectDay ? Days.Single(day => day.Date == date) : null);
         PreviousCommand.NotifyCanExecuteChanged();
         NextCommand.NotifyCanExecuteChanged();
     }
@@ -210,12 +238,12 @@ public sealed class StatisticsViewModel : INotifyPropertyChanged, IDisposable
 
     private void PreviousMonth()
     {
-        SelectDate(month.AddDays(-1));
+        SelectDate(month.AddDays(-1), selectDay: false);
     }
 
     private void NextMonth()
     {
-        SelectDate(month.AddMonths(1));
+        SelectDate(month.AddMonths(1), selectDay: false);
     }
 
     private void SelectToday()

@@ -190,18 +190,19 @@
                                         <StackPanel>
                                             <DockPanel>
                                                 <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Command="{Binding LastResetCommand}"
-                                                        Content="{Binding LastReset}" ToolTip="在日历中定位当天" Foreground="{DynamicResource AccentBrush}" />
+                                                        Content="{Binding LastReset}" ToolTip="定位上次自动重置日期及记录" Foreground="{DynamicResource AccentBrush}" />
                                                 <TextBlock Text="上次自动重置" VerticalAlignment="Center" />
                                             </DockPanel>
                                             <DockPanel>
                                                 <Button DockPanel.Dock="Right" Style="{StaticResource Quiet}" Command="{Binding LastCardCommand}"
-                                                        Content="{Binding LastCard}" ToolTip="在日历中定位当天" Foreground="{DynamicResource AccentBrush}" />
+                                                        Content="{Binding LastCard}" ToolTip="定位上次发卡日期及记录" Foreground="{DynamicResource AccentBrush}" />
                                                 <TextBlock Text="上次发放重置卡" VerticalAlignment="Center" />
                                             </DockPanel>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
                                 <ListBox x:Name="CalendarDays" ItemsSource="{Binding Days}" SelectedItem="{Binding SelectedDay, Mode=TwoWay}"
+                                         PreviewMouseLeftButtonDown="OnCalendarMouseDown"
                                          ItemContainerStyle="{StaticResource DayCell}" BorderThickness="0" Padding="0" Background="Transparent"
                                          ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                          AutomationProperties.Name="重置日历" MinHeight="258">
@@ -218,7 +219,8 @@
                         <DockPanel>
                             <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,4,6,14">
                                 <DockPanel>
-                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" Text="{Binding Details.Length, StringFormat=共 {0} 条}" VerticalAlignment="Center" />
+                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" Text="{Binding TimelineSummary}"
+                                               AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" />
                                     <TextBlock Style="{StaticResource Section}" Text="近 90 天重置动态" />
                                 </DockPanel>
                             </Border>
@@ -226,15 +228,17 @@
                                 <TextBlock Style="{StaticResource Muted}" Text="近 90 天暂无公开记录" HorizontalAlignment="Center"
                                            VerticalAlignment="Center" Visibility="{Binding IsEmpty, Converter={StaticResource VisibleIf}}" />
                                 <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                    <ItemsControl ItemsSource="{Binding Details}" Margin="0,0,6,0">
+                                    <ItemsControl x:Name="DetailsList" ItemsSource="{Binding Details}" Margin="0,0,6,0">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,16,0,20">
                                                     <StackPanel>
                                                         <DockPanel>
-                                                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Muted}" Text="{Binding Date, StringFormat={}{0:yyyy-MM-dd}}" />
+                                                            <Border x:Name="DateBadge" DockPanel.Dock="Right" CornerRadius="4" Padding="6,2">
+                                                                <TextBlock x:Name="RecordDate" Style="{StaticResource Muted}" Text="{Binding Date, StringFormat={}{0:yyyy-MM-dd}}" />
+                                                            </Border>
                                                             <Ellipse Style="{StaticResource Dot}" Fill="{Binding Accent}" Margin="0,0,6,0" />
-                                                            <TextBlock Text="{Binding Status}" Foreground="{Binding Accent}" FontSize="13" />
+                                                            <TextBlock Text="{Binding Status}" Foreground="{Binding Accent}" FontSize="13" VerticalAlignment="Center" />
                                                         </DockPanel>
                                                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="16" Margin="0,8,0,4" />
                                                         <TextBlock Text="{Binding Timing}" Style="{StaticResource Muted}" LineHeight="21" />
@@ -271,6 +275,12 @@
                                                         </Border>
                                                     </StackPanel>
                                                 </Border>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelectedDate}" Value="True">
+                                                        <Setter TargetName="DateBadge" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="RecordDate" Property="Foreground" Value="{DynamicResource SurfaceBrush}" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

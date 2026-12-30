@@ -353,28 +353,58 @@ internal static class Program
             "Day detail shows verified time, linked original and Beijing schedule window");
         await Render(window, Path.Combine(output, "statistics.png"));
         var scroll = (ScrollViewer)window.FindName("DetailsScroll");
-        scroll.ScrollToVerticalOffset(240);
-        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        var offset = scroll.VerticalOffset;
+        var list = (ItemsControl)window.FindName("DetailsList");
         var calendar = (ListBox)window.FindName("CalendarDays");
-        var another = model.Days.First(d => d.Enabled && d.Date != model.SelectedDay!.Date);
-        calendar.SetCurrentValue(ListBox.SelectedItemProperty, another);
+        var original = Descendants<Expander>(list).First(expander => expander.IsVisible);
+        original.IsExpanded = true;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        Check(model.SelectedDay == another && model.Details == timeline && offset > 0 && scroll.VerticalOffset == offset,
-            "Selecting a calendar cell preserves the full timeline and scroll position");
-        model.PreviousCommand.Execute(null);
-        Check(model.NextCommand.CanExecute(null), "Calendar navigates to the previous month");
         model.LastCardCommand.Execute(null);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        var target = (FrameworkElement)list.ItemContainerGenerator.ContainerFromItem(reference);
         Check(model.SelectedDay!.HasCard && model.SelectedDay.Hint.Contains("发卡 1 次") && model.SelectedDay.Hint.Contains("含参考时间") &&
-            model.SelectedDay.Date == reference.Date && model.Details == timeline,
-            "Last reference card opens the marked announcement date without filtering the timeline");
+            model.SelectedDay.Date == reference.Date && model.Details == timeline && reference.IsSelectedDate &&
+            Math.Abs(target.TranslatePoint(new Point(), scroll).Y) < 2 && scroll.VerticalOffset > 0,
+            "Last reference card aligns to the correct date after expanding an earlier post");
+
+        var offset = scroll.VerticalOffset;
+        model.PreviousCommand.Execute(null);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.NextCommand.CanExecute(null) && scroll.VerticalOffset == offset && model.SelectedDay is null,
+            "Switching months alone keeps the reading position");
         model.TodayCommand.Execute(null);
-        Check(model.SelectedDay.IsToday && model.SelectedDay.Entries.Length == 0 && model.Details == timeline,
-            "An empty day leaves the timeline visible");
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.SelectedDay!.IsToday && model.SelectedDay.Entries.Length == 0 && model.Details == timeline &&
+            model.TimelineSummary.Contains("暂无记录") && scroll.VerticalOffset == offset && !timeline.Any(detail => detail.IsSelectedDate),
+            "An empty day keeps all records and the reading position and explains the missing match");
+
+        model.LastCardCommand.Execute(null);
+        var correctDay = model.SelectedDay;
+        var another = model.Days.First(d => d.Enabled && d.Date != correctDay!.Date);
+        calendar.SetCurrentValue(ListBox.SelectedItemProperty, another);
+        scroll.ScrollToTop();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        calendar.SetCurrentValue(ListBox.SelectedItemProperty, correctDay);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(model.SelectedDay == correctDay && scroll.VerticalOffset == offset && Math.Abs(target.TranslatePoint(new Point(), scroll).Y) < 2 &&
+            original.IsExpanded && model.Details == timeline && list.Items.Count == timeline.Length,
+            "Selecting a calendar cell scrolls to its record and preserves the entire expanded timeline");
+        await Render(window, Path.Combine(output, "statistics-jump.png"));
+
+        while (model.Days.All(d => !d.InMonth || d.Date != timeline[^1].Date) && model.PreviousCommand.CanExecute(null))
+        {
+            model.PreviousCommand.Execute(null);
+        }
+        calendar.SetCurrentValue(ListBox.SelectedItemProperty, model.Days.Single(d => d.Date == timeline[^1].Date));
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(timeline[^1].IsSelectedDate && Math.Abs(scroll.VerticalOffset - scroll.ScrollableHeight) < 2,
+            "The earliest record remains visible when its top cannot reach the top of the viewport");
+
         model.LastResetCommand.Execute(null);
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-        Check(model.Details == timeline && scroll.VerticalOffset == offset, "Month and shortcut navigation preserve the reading position");
-        scroll.ScrollToTop();
+        Check(model.Details == timeline && scroll.VerticalOffset == 0 && timeline[0].IsSelectedDate && timeline[1].IsSelectedDate &&
+            timeline.Count(detail => detail.IsSelectedDate) == 2 && original.IsExpanded,
+            "Same-day entries are highlighted together with the first completion at the top");
+        original.IsExpanded = false;
         window.Width = window.MinWidth;
         window.Height = window.MinHeight;
         await Render(window, Path.Combine(output, "statistics-small.png"));
