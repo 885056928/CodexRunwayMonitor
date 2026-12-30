@@ -355,6 +355,7 @@ internal static class Program
         var scroll = (ScrollViewer)window.FindName("DetailsScroll");
         var list = (ItemsControl)window.FindName("DetailsList");
         var calendar = (ListBox)window.FindName("CalendarDays");
+        await VerifyStatisticsLayoutAsync(window, model, scroll, list, calendar);
         var original = Descendants<Expander>(list).First(expander => expander.IsVisible);
         original.IsExpanded = true;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -523,6 +524,55 @@ internal static class Program
         closing.Close();
         await Until(() => !loading.IsBusy);
         Check(loading.Data is null && !loading.RefreshCommand.CanExecute(null), "Closing statistics cancels the in-flight page without showing zero counts");
+    }
+
+    private static async Task VerifyStatisticsLayoutAsync(StatisticsWindow window, StatisticsViewModel model,
+        ScrollViewer scroll, ItemsControl list, ListBox calendar)
+    {
+        var timeline = model.Details;
+        var upper = (FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(1);
+        var lower = (FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(2);
+        var original = Descendants<Expander>(upper).Single(expander => expander.IsVisible);
+        var height = window.Height;
+        var width = window.Width;
+
+        // 让下条记录略多于半屏。展开上条原文后，两条记录的可见面积应反转，滚动位置不变。
+        var offset = lower.TranslatePoint(new Point(), list).Y - Math.Floor(scroll.ViewportHeight / 2) + 6;
+        scroll.ScrollToVerticalOffset(offset);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(timeline[1].Date != timeline[2].Date && timeline[2].IsSelectedDate && !timeline[1].IsSelectedDate,
+            "The lower post initially occupies more than half the viewport");
+        original.IsExpanded = true;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(timeline[1].IsSelectedDate && calendar.SelectedItem == model.SelectedDay &&
+            Math.Abs(scroll.VerticalOffset - offset) < 1 && original.IsExpanded,
+            "Expanding the original selects the larger upper post without scrolling");
+        original.IsExpanded = false;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(timeline[2].IsSelectedDate && calendar.SelectedItem == model.SelectedDay &&
+            Math.Abs(scroll.VerticalOffset - offset) < 1,
+            "Collapsing the original restores the larger lower post without scrolling");
+
+        window.Height = window.MinHeight;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(timeline[1].IsSelectedDate && Math.Abs(scroll.VerticalOffset - offset) < 1,
+            "Reducing the window height updates the visible date at the same offset");
+        window.Height = height;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(timeline[2].IsSelectedDate && Math.Abs(scroll.VerticalOffset - offset) < 1,
+            "Restoring the window height reselects the larger lower post");
+
+        scroll.ScrollToTop();
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        model.TodayCommand.Execute(null);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        window.Width = window.MinWidth;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Check(timeline[0].IsSelectedDate && calendar.SelectedItem == model.SelectedDay &&
+            scroll.VerticalOffset == 0 && model.Details == timeline,
+            "Width-only resizing synchronizes the calendar without rebuilding the timeline");
+        window.Width = width;
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
     }
 
     private static async Task VerifySignalsAsync(string directory, string output)

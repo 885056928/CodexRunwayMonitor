@@ -64,18 +64,27 @@ public partial class StatisticsWindow : Window
 
     private void OnDetailsScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (e.OriginalSource != DetailsScroll || e.VerticalChange == 0 || DetailsList.ItemsSource != model.Details || model.IsEmpty)
+        if (e.OriginalSource != DetailsScroll || DetailsList.ItemsSource != model.Details || model.IsEmpty)
         {
             return;
         }
 
-        var target = calendarOffset;
-        calendarOffset = null;
-        if (target.HasValue && Math.Abs(e.VerticalOffset - target.Value) < 1)
+        if (e.VerticalChange != 0)
         {
+            var target = calendarOffset;
+            calendarOffset = null;
+            if (target.HasValue && Math.Abs(e.VerticalOffset - target.Value) < 1)
+            {
+                return;
+            }
+        }
+        else if (e.ExtentHeight == e.ExtentHeightChange)
+        {
+            // 首次布局时保留统计数据指定的初始日期。
             return;
         }
 
+        // 展开、收起原文或调整窗口后，内容或可视区尺寸会变化，即使滚动位置没动也要按新布局重算。
         var viewport = new Rect(e.HorizontalOffset, e.VerticalOffset, e.ViewportWidth, e.ViewportHeight);
         var detail = FindMostVisibleDetail(viewport);
         if (detail is null || detail.IsSelectedDate)
