@@ -6,9 +6,15 @@
 
 ## 直接运行
 
-**[下载 V1.1.0 单文件版（Windows x64）](https://github.com/885056928/CodexRunwayMonitor/releases/download/V1.1.0/CodexRunwayMonitor-V1.1.0-win-x64.exe)**
+**[下载 V1.1.1 单文件版（Windows x64）](https://github.com/885056928/CodexRunwayMonitor/releases/download/V1.1.1/CodexRunwayMonitor-V1.1.1-win-x64.exe)**
 
 下载后双击 EXE 即可启动，无需解压或另装 .NET。升级前请从托盘退出旧版。使用同一 Windows 用户时，程序会沿用本机的设置、历史记录和提醒状态。单文件版不内置使用统计服务器地址或接入码。如已配置使用统计，请保留 EXE 同目录的 `usage-endpoint.json`。若已开启开机启动且程序路径变化，请在新版设置中重新开关该选项。
+
+### V1.1.1 更新
+
+本版修复全局重置预告可能漏报的问题。首次检查会提醒当前有效的预告，弹窗显示失败时会在下次成功同步后重试。主界面新增通知状态、“重新提醒”和“测试弹窗”。可在设置中分别开关开始前 30 分钟和 10 分钟的提醒。
+
+手动关闭弹窗即确认，同一阶段不会自动重弹。升级前的版本未保存确认状态，首次同步时仍有效的旧预告可能再提示一次。
 
 ## 从源码运行目录版
 
