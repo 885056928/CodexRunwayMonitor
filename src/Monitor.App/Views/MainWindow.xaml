@@ -69,8 +69,10 @@
                     </Border>
                 </DockPanel>
                 <DockPanel Margin="0,14,0,0">
+                    <Button DockPanel.Dock="Right" Content="测试弹窗" Command="{Binding TestNotificationCommand}"
+                            ToolTip="使用示例数据，不影响真实提醒" Margin="12,0,0,0" />
                     <TextBlock Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,14,0" Text="网络 / API" />
-                    <TextBlock Style="{StaticResource StatusMessage}" Text="{Binding Network}" />
+                    <TextBlock Style="{StaticResource StatusMessage}" VerticalAlignment="Center" Text="{Binding Network}" />
                 </DockPanel>
             </StackPanel>
         </Border>

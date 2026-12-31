@@ -17,7 +17,7 @@
                 <Image Width="42" Height="42" Margin="0,0,12,0" Source="../Resources/AppIcon.png"
                        RenderOptions.BitmapScalingMode="HighQuality" />
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock Style="{StaticResource Section}" Text="Codex 动态提醒" />
+                    <TextBlock x:Name="Heading" Style="{StaticResource Section}" Text="Codex 动态提醒" />
                     <TextBlock Style="{StaticResource Muted}" Text="公开公告仅供参考，请在 Codex 中确认个人额度。" />
                 </StackPanel>
             </DockPanel>

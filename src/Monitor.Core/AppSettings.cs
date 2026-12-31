@@ -29,6 +29,8 @@ public sealed record AppSettings
     public bool NotifyBanked { get; init; } = true;
     public bool NotifyCombined { get; init; } = true;
     public bool NotifyScheduled { get; init; } = true;
+    public bool Remind30MinutesBefore { get; init; } = true;
+    public bool Remind10MinutesBefore { get; init; } = true;
     public bool NotifyRollout { get; init; } = true;
     public bool EnableSound { get; init; } = true;
     public bool EnableLogging { get; init; } = true;

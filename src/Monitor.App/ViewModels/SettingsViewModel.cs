@@ -28,6 +28,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         notifyBanked = settings.NotifyBanked;
         notifyCombined = settings.NotifyCombined;
         notifyScheduled = settings.NotifyScheduled;
+        Remind30MinutesBefore = settings.Remind30MinutesBefore;
+        Remind10MinutesBefore = settings.Remind10MinutesBefore;
         notifyRollout = settings.NotifyRollout;
         enableSound = settings.EnableSound;
         firstRunSilent = settings.FirstRunSilent;
@@ -171,6 +173,9 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         set => SetProperty(ref notifyCombined, value);
     }
 
+    public bool Remind30MinutesBefore { get; set; }
+    public bool Remind10MinutesBefore { get; set; }
+
     public bool NotifyScheduled
     {
         get => notifyScheduled;
@@ -289,6 +294,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             NotifyBanked = NotifyBanked,
             NotifyCombined = NotifyCombined,
             NotifyScheduled = NotifyScheduled,
+            Remind30MinutesBefore = Remind30MinutesBefore,
+            Remind10MinutesBefore = Remind10MinutesBefore,
             NotifyRollout = NotifyRollout,
             EnableSound = EnableSound,
             FirstRunSilent = FirstRunSilent,

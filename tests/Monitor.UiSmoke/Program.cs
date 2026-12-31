@@ -133,6 +133,7 @@ internal static class Program
                     repeats.Text = "2";
                     ((CheckBox)settings.FindName("SilentStart")).IsChecked = true;
                     ((CheckBox)settings.FindName("NotifyBanked")).IsChecked = false;
+                    ((CheckBox)settings.FindName("Lead30")).IsChecked = false;
                     InvokeButton(save);
                     settingsActions.SetResult();
                 }
@@ -149,6 +150,7 @@ internal static class Program
             var savedSettings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(await File.ReadAllTextAsync(Path.Combine(temp, "settings.json")))!;
             Check(savedSettings.EnableRepeatReminder && savedSettings.ReminderIntervalMinutes == 6 && savedSettings.MaxReminderRepeats == 2,
                 "Custom reminder interval and count persist");
+            Check(!savedSettings.Remind30MinutesBefore && savedSettings.Remind10MinutesBefore, "Advance reminder settings persist independently");
             Check(!savedSettings.NotifyBanked && savedSettings.NotifyGlobal && savedSettings.NotifyCombined &&
                 savedSettings.NotifyScheduled && savedSettings.NotifyRollout, "Category preferences persist independently");
             await controller.Monitor.PauseAsync();
@@ -168,6 +170,19 @@ internal static class Program
             await controller.Monitor.CheckAsync();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Check(!Application.Current.Windows.OfType<NotificationWindow>().Any(), "Repeated event does not open another notification");
+            Check(controller.ViewModel.LatestEvent!.ReminderStatus.Contains("等待重复"), "Main card reports pending repeat after timeout");
+            InvokeButton(Descendants<Button>(main).Single(button => Equals(button.Content, "重新提醒")));
+            await Until(() => Application.Current.Windows.OfType<NotificationWindow>().Any());
+            Application.Current.Windows.OfType<NotificationWindow>().Single().Close();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(controller.ViewModel.LatestEvent.ReminderStatus.Contains("已确认"), "Manual replay can be confirmed on the main card");
+            InvokeButton(Descendants<Button>(main).Single(button => Equals(button.Content, "测试弹窗")));
+            await Until(() => Application.Current.Windows.OfType<NotificationWindow>().Any());
+            var sample = Application.Current.Windows.OfType<NotificationWindow>().Single();
+            Check(sample.Title == "测试弹窗", "Test button opens a local sample");
+            sample.Close();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(controller.ViewModel.LatestEvent.ReminderStatus.Contains("已确认"), "Testing does not change the real acknowledgement");
             status = HttpStatusCode.BadGateway;
             await controller.Monitor.CheckAsync();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -276,6 +291,7 @@ internal static class Program
             await UsageSettingsTests.RunAsync();
             await VerifyStatisticsAsync(Path.Combine(temp, "statistics"), output);
             await VerifySignalsAsync(Path.Combine(temp, "signals"), output);
+            await VerifyLegacyPreviewAsync(Path.Combine(temp, "legacy-preview"), output);
             if (extended)
                 await ExtendedAsync(output, temp);
             if (startupRegistry)
@@ -673,6 +689,49 @@ internal static class Program
             "Width-only resizing synchronizes the calendar without rebuilding the timeline");
         window.Width = width;
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+    }
+
+    private static async Task VerifyLegacyPreviewAsync(string directory, string output)
+    {
+        Directory.CreateDirectory(directory);
+        var start = DateTime.UtcNow.AddHours(2);
+        var response = $$"""
+            {"ok":true,"data":{"page":1,"hasNext":false,"items":[
+              {"id":"preview","signalId":"global","kind":"reset_scheduled","resetType":"global","scheduleState":"pending",
+               "effectiveAt":null,"announcedAt":"{{DateTime.UtcNow.AddHours(-1):O}}","schedulePrecision":"date",
+               "scheduleWindow":{"startAt":"{{start:O}}","endAt":"{{start.AddDays(1):O}}"},"translatedText":"全局重置预告（测试数据）"},
+              {"id":"old","kind":"reset_completed","resetType":"global","effectiveAt":null,"announcedAt":null}
+            ]}
+            }
+            """;
+        // 模拟旧客户端已保存检测结果，但没有任何弹窗投递记录。
+        await File.WriteAllTextAsync(Path.Combine(directory, "events.json"),
+            """{"ProcessedIds":["old"],"ProcessedSignals":["scheduled:signal:global","scheduled:id:preview","completed:id:old"]}""");
+        await File.WriteAllTextAsync(Path.Combine(directory, "settings.json"),
+            """{"EnableSound":false,"EnableUsageReporting":false,"AutoCloseNotificationSeconds":0}""");
+        for (var run = 0; run < 2; run++)
+        {
+            using var client = new HttpClient(new Handler(() => new HttpResponseMessage { Content = new StringContent(response) }));
+            await using var controller = await AppController.CreateAsync(directory, client);
+            var window = new MainWindow(controller);
+            controller.Attach(window, false);
+            window.Show();
+            await controller.Monitor.CheckAsync();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Check(controller.Monitor.Status.LastSuccess.HasValue, "Legacy page sync " + controller.Monitor.Status.Message);
+            var preview = controller.ViewModel.Upcoming.Single();
+            if (run == 0)
+            {
+                var popup = Application.Current.Windows.OfType<NotificationWindow>().Single();
+                Check(popup.Title == "全局重置 · 预告" && preview.ReminderStatus.Contains("正在显示"),
+                    "Legacy processed signal still delivers a pending global reset through the real controller");
+                await Render(window, Path.Combine(output, "legacy-preview.png"));
+                popup.Close();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            }
+            Check(!Application.Current.Windows.OfType<NotificationWindow>().Any() && preview.ReminderStatus.Contains("已确认"),
+                $"Global preview confirmation remains effective on run {run + 1}");
+        }
     }
 
     private static async Task VerifySignalsAsync(string directory, string output)

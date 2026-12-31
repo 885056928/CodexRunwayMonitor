@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Media;
+using System.Text.Json;
 using System.Windows.Threading;
 
 namespace Monitor.App;
@@ -19,26 +20,167 @@ public sealed class NotificationService : IDisposable
         this.clock = clock;
     }
 
-    private sealed class PendingNotice(ResetEvent item)
+    public NotificationService(Dispatcher dispatcher, Func<AppSettings> settings, LoggingService log, TimeProvider clock,
+        Action<NotificationWindow> showWindow) : this(dispatcher, settings, log, clock)
     {
-        public ResetEvent Item { get; set; } = item;
-        public int RepeatCount { get; set; }
-        public DateTimeOffset? TimedOutAt { get; set; }
-        public ITimer? Timer { get; set; }
-        public string LogLabel => $"事件 ID {Item.Id}，阶段 {Item.Stage}，重复次数 {RepeatCount}";
+        this.showWindow = showWindow;
     }
+
+    private enum Phase { Queued, Showing, Waiting, Finished, Acknowledged, Skipped, Failed }
+
+    private sealed record Notice(ResetEvent Item, Phase State = Phase.Queued, int RepeatCount = 0,
+        DateTimeOffset? ShownAt = null, DateTimeOffset? TimedOutAt = null, string? Reason = null);
 
     private readonly Dispatcher dispatcher;
     private readonly Func<AppSettings> settings;
     private readonly LoggingService log;
     private readonly TimeProvider clock;
-    private readonly Queue<string> queue = new();
-    private readonly HashSet<string> seen = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, PendingNotice> pending = new(StringComparer.Ordinal);
+    private readonly Action<NotificationWindow> showWindow = window => window.Show();
+    private readonly Dictionary<string, Notice> notices = new(StringComparer.Ordinal);
+    private JsonStore<Notice[]>? store;
+    private Task saving = Task.CompletedTask;
+    private ITimer? timer;
     private NotificationWindow? active;
+    private NotificationWindow? testWindow;
+    private string? activeKey;
+    private bool verified = true;
     private bool disposed;
+    public event Action? Changed;
+    public event Action<string>? Warning;
 
-    public void Enqueue(ResetEvent value)
+    public async Task InitializeAsync(string directory, Action<string> warning, Action<string, Exception> invalidContent)
+    {
+        store = new JsonStore<Notice[]>(Path.Combine(directory, "notifications.json"), () => [], Validate, warning, invalidContent);
+        // 缓存只能用来展示状态，首次成功同步后才能恢复预告，防止离线期间排期已撤销。
+        verified = false;
+        foreach (var notice in await store.LoadAsync())
+        {
+            notices.Add(notice.Item.SignalKey, notice);
+        }
+    }
+
+    private static void Validate(Notice[] values)
+    {
+        var keys = new HashSet<string>();
+        foreach (var notice in values)
+        {
+            if (notice?.Item is not { } item || string.IsNullOrWhiteSpace(item.Id) ||
+                item.Kind is not ("reset_scheduled" or "reset_completed") || !keys.Add(item.SignalKey) ||
+                !Enum.IsDefined(notice.State) || notice.RepeatCount < 0 ||
+                (notice.State is Phase.Waiting or Phase.Finished && notice.TimedOutAt is null))
+            {
+                throw new ArgumentException("提醒记录无效");
+            }
+        }
+    }
+
+    private void Save()
+    {
+        if (store is not null)
+        {
+            // 状态是不可变快照，按 UI 操作顺序写入，避免较早的超时记录覆盖手动确认。
+            saving = SaveAsync(saving, notices.Values.ToArray());
+        }
+    }
+
+    private async Task SaveAsync(Task previous, Notice[] snapshot)
+    {
+        await previous;
+        try
+        {
+            await store!.SaveAsync(snapshot);
+        }
+        catch (Exception error)
+        {
+            log.WriteError("保存提醒记录失败", error);
+            Warning?.Invoke("提醒状态保存失败，重启后可能重复提醒。请检查磁盘和权限。");
+        }
+    }
+
+    public Task FlushAsync()
+    {
+        return saving;
+    }
+
+    internal static DateTimeOffset? Start(ResetEvent item)
+    {
+        return !item.IsPending || item.IsDeadline || item.IsRollingOut ? null :
+            item.WindowStart ?? (item.DateOnly ? null : item.EffectiveAt);
+    }
+
+    private static DateTimeOffset? Expiry(ResetEvent item)
+    {
+        if (!item.IsSchedule || item.IsRollingOut)
+        {
+            return null;
+        }
+        return item.WindowEnd ?? (item.DateOnly ? null : item.EffectiveAt);
+    }
+
+    private string? Blocked(ResetEvent item)
+    {
+        if (item.IsSchedule && (!item.IsPending || Expiry(item) <= clock.GetUtcNow()))
+        {
+            return "预告已失效";
+        }
+        if (!settings().EnableNotification)
+        {
+            return "已关闭通知";
+        }
+        return settings().ShouldNotify(item) ? null : "已关闭该分类提醒";
+    }
+
+    private string Key(ResetEvent item)
+    {
+        if (notices.ContainsKey(item.SignalKey))
+        {
+            return item.SignalKey;
+        }
+        // 接口补填或修订 signalId 时，同一阶段的原帖仍沿用原确认结果。
+        return notices.FirstOrDefault(pair => pair.Value.Item.RecordKey == item.RecordKey).Key ?? item.SignalKey;
+    }
+
+    public string Describe(ResetEvent item)
+    {
+        if (!notices.TryGetValue(Key(item), out var notice))
+        {
+            return "未提醒 · " + (Blocked(item) ?? (!verified ? "等待首次同步" : "历史完成记录"));
+        }
+        var shown = notice.ShownAt is { } time ? $"已提醒 {time.ToLocalTime():MM-dd HH:mm:ss}" : "未提醒";
+        if (notice.State == Phase.Acknowledged)
+        {
+            return $"已确认 · {shown}";
+        }
+        if (notice.State == Phase.Skipped)
+        {
+            return $"{shown} · {notice.Reason}";
+        }
+        if (!verified)
+        {
+            return $"{shown} · 等待同步后恢复";
+        }
+        if (notice.State == Phase.Failed)
+        {
+            return $"{shown} · 弹窗失败，下次检查重试";
+        }
+        if (notice.State == Phase.Queued)
+        {
+            return $"{shown} · 排队中";
+        }
+        if (notice.State == Phase.Showing)
+        {
+            return $"{shown} · 正在显示";
+        }
+        var (due, lead) = Next(notice);
+        if (due.HasValue)
+        {
+            var label = lead > 0 ? $"提前 {lead} 分钟提醒" : $"等待重复（第 {notice.RepeatCount + 1} 次）";
+            return $"{shown} · {label} {due.Value.ToLocalTime():MM-dd HH:mm:ss}";
+        }
+        return $"{shown} · {notice.Reason ?? "重复提醒已结束"}";
+    }
+
+    public void Enqueue(ResetEvent item)
     {
         if (disposed || dispatcher.HasShutdownStarted)
         {
@@ -46,23 +188,103 @@ public sealed class NotificationService : IDisposable
         }
         dispatcher.BeginInvoke(() =>
         {
-            if (disposed)
+            if (!disposed && !notices.ContainsKey(Key(item)))
             {
-                return;
+                Add(item);
+                Save();
+                Pump();
             }
-            if (!settings().EnableNotification)
-            {
-                ApplySettings();
-                return;
-            }
-            if (!seen.Add(value.SignalKey) || !settings().ShouldNotify(value))
-            {
-                return;
-            }
-            pending.Add(value.SignalKey, new PendingNotice(value));
-            queue.Enqueue(value.SignalKey);
-            ShowNext();
         });
+    }
+
+    private void Add(ResetEvent item)
+    {
+        var reason = Blocked(item);
+        notices[item.SignalKey] = reason is null ? new Notice(item) : new Notice(item, Phase.Skipped, Reason: reason);
+    }
+
+    public void UpdateSchedules(RecordPage page, IReadOnlySet<string>? notificationKeys = null, ResetEvent? latest = null)
+    {
+        if (disposed)
+        {
+            return;
+        }
+        var firstSync = !verified;
+        var previousWindow = active;
+        verified = true;
+        var current = page.Items.Where(item => !item.IsSchedule || item.IsPending)
+            .DistinctBy(item => item.SignalKey).ToArray();
+        var present = new HashSet<string>();
+        foreach (var item in current)
+        {
+            var key = Key(item);
+            if (!present.Add(key))
+            {
+                continue;
+            }
+            if (notices.TryGetValue(key, out var existing))
+            {
+                if (key != item.SignalKey)
+                {
+                    notices.Remove(key);
+                    present.Add(item.SignalKey);
+                    if (activeKey == key)
+                    {
+                        activeKey = item.SignalKey;
+                    }
+                }
+                notices[item.SignalKey] = existing with { Item = item };
+                if (activeKey == item.SignalKey && active is not null)
+                {
+                    active.DataContext = new EventViewModel(item, clock);
+                }
+            }
+            else if (item.IsPending || notificationKeys?.Contains(item.SignalKey) == true)
+            {
+                // 旧客户端没有投递记录，仍有效的预告补一次，历史完成事件不能补发。
+                Add(item);
+            }
+        }
+        foreach (var (key, notice) in notices.ToArray())
+        {
+            if (!present.Contains(key))
+            {
+                if (notice.Item.IsSchedule && notice.State is not (Phase.Acknowledged or Phase.Skipped))
+                {
+                    Skip(key, notice, "预告已撤回、完成或进入下一阶段");
+                    continue;
+                }
+                if (!notice.Item.IsSchedule && key != latest?.SignalKey &&
+                    notice.State is Phase.Acknowledged or Phase.Finished or Phase.Skipped)
+                {
+                    notices.Remove(key);
+                    continue;
+                }
+            }
+            // 重新显示退出时仍打开的窗口不增加重复计数。失败的重复提醒重新校验到期时间。
+            if ((firstSync && notice.State == Phase.Showing) || notice.State == Phase.Failed)
+            {
+                notices[key] = notice with { State = notice.TimedOutAt is null ? Phase.Queued : Phase.Waiting };
+            }
+        }
+        ApplySettings();
+        foreach (var item in page.Items)
+        {
+            if (ReferenceEquals(previousWindow, active) || activeKey != item.SignalKey || !current.Contains(item))
+            {
+                log.Write($"事件 ID {item.Id}，阶段 {item.Stage}，本轮未直接弹窗：{Describe(item)}");
+            }
+        }
+    }
+
+    private void Skip(string key, Notice notice, string reason)
+    {
+        notices[key] = notice with { State = Phase.Skipped, Reason = reason };
+        log.Write($"事件 ID {notice.Item.Id}，阶段 {notice.Item.Stage}，取消提醒：{reason}");
+        if (activeKey == key)
+        {
+            active?.CloseFromService(reason);
+        }
     }
 
     public void ApplySettings()
@@ -71,201 +293,278 @@ public sealed class NotificationService : IDisposable
         {
             return;
         }
-        var current = settings();
-        if (!current.EnableNotification)
+        foreach (var (key, notice) in notices.ToArray())
         {
-            ClearPending();
-            active?.CloseFromService("已关闭提醒");
-            return;
-        }
-        RemovePending(notice => !current.ShouldNotify(notice.Item) ||
-            (notice.TimedOutAt.HasValue && !current.CanRepeatReminder(notice.RepeatCount)));
-        if (active?.DataContext is EventViewModel model && !pending.ContainsKey(model.Item.SignalKey))
-        {
-            active.CloseFromService("已关闭分类提醒");
-        }
-        active?.UpdateReminderHint(current);
-        foreach (var notice in pending.Values)
-        {
-            if (notice.Timer is not null)
+            if (notice.State is Phase.Skipped or Phase.Acknowledged)
             {
-                // 修改间隔后从上一次超时点重新计算，不因保存其他设置而推迟下一次提醒。
-                notice.Timer.Change(RemainingDelay(notice), Timeout.InfiniteTimeSpan);
+                continue;
+            }
+            if (Blocked(notice.Item) is { } reason)
+            {
+                Skip(key, notice, reason);
+            }
+            else if (notice.State == Phase.Waiting && !settings().CanRepeatReminder(notice.RepeatCount))
+            {
+                notices[key] = Finish(notice);
             }
         }
+        active?.UpdateReminderHint(settings());
+        Save();
+        Pump();
     }
 
-    public void UpdateSchedules(RecordPage page)
+    private Notice Finish(Notice notice)
     {
-        // 公告进入发放、完成或撤回后，旧阶段的重复提醒应立即失效。
-        RemovePending(notice => notice.Item.IsSchedule &&
-            !page.Items.Any(current => current.IsPending && current.SignalKey == notice.Item.SignalKey));
-        if (active?.DataContext is EventViewModel { Item.IsSchedule: true } model && !pending.ContainsKey(model.Item.SignalKey))
-        {
-            // 手动关闭模式下，已失效的预告也不能挡住后续的完成提醒。
-            active.CloseFromService("预告已失效");
-        }
-        foreach (var current in page.Items)
-        {
-            if (pending.TryGetValue(current.SignalKey, out var notice))
-            {
-                // 同一公告的译文或预计时间可能被修订，重复提醒使用最新正文。
-                notice.Item = current;
-                if (active?.DataContext is EventViewModel displayed && displayed.Item.SignalKey == current.SignalKey)
-                {
-                    active.DataContext = new EventViewModel(current, clock);
-                }
-            }
-        }
+        var reason = notice.RepeatCount >= settings().MaxReminderRepeats ? "已达到重复上限" : "未开启超时重复";
+        return notice with { State = Phase.Finished, Reason = reason };
     }
 
-    private void RemovePending(Func<PendingNotice, bool> shouldRemove)
+    private (DateTimeOffset? Due, int Lead) Next(Notice notice)
     {
-        foreach (var notice in pending.Values.Where(shouldRemove).ToArray())
+        if (notice.TimedOutAt is not { } timeout)
         {
-            pending.Remove(notice.Item.SignalKey);
-            notice.Timer?.Dispose();
-            notice.Timer = null;
+            return (null, 0);
         }
+        var config = settings();
+        DateTimeOffset? due = notice.State == Phase.Waiting && config.CanRepeatReminder(notice.RepeatCount)
+            ? timeout.AddMinutes(config.ReminderIntervalMinutes) : null;
+        var now = clock.GetUtcNow();
+        if (Start(notice.Item) is not { } start || start <= now)
+        {
+            return (due, 0);
+        }
+        // 首次弹窗已覆盖过去的节点。休眠跨过多个节点时只展示最近的一次，到点重合时合并。
+        var early = start.AddMinutes(-30);
+        var late = start.AddMinutes(-10);
+        var allowEarly = config.Remind30MinutesBefore && early > timeout;
+        var allowLate = config.Remind10MinutesBefore && late > timeout;
+        if (allowLate && late <= now)
+        {
+            return (late, 10);
+        }
+        if (allowEarly && (early <= now || due is null || early <= due))
+        {
+            return (early, 30);
+        }
+        if (allowLate && (due is null || late <= due))
+        {
+            return (late, 10);
+        }
+        return (due, 0);
     }
 
-    private void ShowNext()
+    private void Pump()
     {
-        if (disposed || active is not null || queue.Count == 0)
-        {
-            return;
-        }
-        if (!settings().EnableNotification)
-        {
-            ApplySettings();
-            return;
-        }
-        var key = queue.Dequeue();
-        if (!pending.TryGetValue(key, out var notice))
-        {
-            dispatcher.BeginInvoke(ShowNext);
-            return;
-        }
-        if (notice.TimedOutAt.HasValue)
-        {
-            // 计时结束后可能还在其他窗口后面排队，显示前再检查设置及已用次数。
-            if (!settings().CanRepeatReminder(notice.RepeatCount))
-            {
-                pending.Remove(key);
-                dispatcher.BeginInvoke(ShowNext);
-                return;
-            }
-            if (RemainingDelay(notice) > TimeSpan.Zero)
-            {
-                ScheduleReminder(notice);
-                dispatcher.BeginInvoke(ShowNext);
-                return;
-            }
-            notice.TimedOutAt = null;
-            notice.RepeatCount++;
-        }
-        try
-        {
-            var window = new NotificationWindow(notice.Item, settings(), notice.RepeatCount,
-                message => log.Write($"{notice.LogLabel}，{message}"), clock);
-            active = window;
-            window.Closed += (_, _) => OnWindowClosed(window, notice);
-            window.Show();
-            log.Write($"{notice.LogLabel}，显示重置提醒");
-            if (settings().EnableSound)
-            {
-                try
-                {
-                    SystemSounds.Asterisk.Play();
-                }
-                catch (Exception e)
-                {
-                    log.WriteError("系统声音失败", e);
-                }
-            }
-        }
-        catch (Exception e)
-        {
-            active = null;
-            pending.Remove(key);
-            log.WriteError($"{notice.LogLabel}，提醒窗口创建失败", e);
-            dispatcher.BeginInvoke(ShowNext);
-        }
-    }
-
-    private void OnWindowClosed(NotificationWindow window, PendingNotice notice)
-    {
-        if (ReferenceEquals(active, window))
-        {
-            active = null;
-        }
         if (disposed)
         {
             return;
         }
-
-        // 只允许自然超时的窗口进入下一轮。手动关闭、预告撤销和关闭分类都终止本条提醒。
-        var key = notice.Item.SignalKey;
-        if (window.TimedOut && pending.ContainsKey(key) && settings().CanRepeatReminder(notice.RepeatCount))
+        timer?.Dispose();
+        timer = null;
+        if (!verified)
         {
-            notice.TimedOutAt = clock.GetUtcNow();
-            ScheduleReminder(notice);
+            Changed?.Invoke();
+            return;
         }
-        else
+        var now = clock.GetUtcNow();
+        DateTimeOffset? wake = null;
+        foreach (var (key, notice) in notices.ToArray())
         {
-            pending.Remove(key);
+            if (notice.State is Phase.Skipped or Phase.Acknowledged)
+            {
+                continue;
+            }
+            if (Blocked(notice.Item) is { } reason)
+            {
+                Skip(key, notice, reason);
+                Save();
+                continue;
+            }
+            if (Expiry(notice.Item) is { } end && (wake is null || end < wake))
+            {
+                wake = end;
+            }
+            if (active is not null || notice.State is Phase.Failed or Phase.Showing)
+            {
+                continue;
+            }
+            if (notice.State == Phase.Queued)
+            {
+                Show(notice, 0, false);
+                continue;
+            }
+            var (due, lead) = Next(notice);
+            if (due <= now)
+            {
+                Show(notice, lead, lead == 0);
+            }
+            else if (due.HasValue && (wake is null || due < wake))
+            {
+                wake = due;
+            }
         }
-        dispatcher.BeginInvoke(ShowNext);
+        if (wake.HasValue)
+        {
+            // 一次只等待最近节点，长排期分段等待，避免超出系统计时器上限。
+            var delay = wake.Value - clock.GetUtcNow();
+            timer = clock.CreateTimer(OnTimer, null, TimeSpan.FromMilliseconds(Math.Clamp(delay.TotalMilliseconds,
+                1, TimeSpan.FromDays(1).TotalMilliseconds)), Timeout.InfiniteTimeSpan);
+        }
+        Changed?.Invoke();
     }
 
-    private TimeSpan RemainingDelay(PendingNotice notice)
-    {
-        var due = notice.TimedOutAt!.Value.AddMinutes(settings().ReminderIntervalMinutes);
-        var remaining = due - clock.GetUtcNow();
-        return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
-    }
-
-    private void ScheduleReminder(PendingNotice notice)
-    {
-        notice.Timer = clock.CreateTimer(OnReminderTimer, notice, RemainingDelay(notice), Timeout.InfiniteTimeSpan);
-        log.Write($"{notice.LogLabel}，超时后间隔 {settings().ReminderIntervalMinutes} 分钟再次提醒");
-    }
-
-    private void OnReminderTimer(object? state)
+    private void OnTimer(object? state)
     {
         if (dispatcher.HasShutdownStarted)
         {
             return;
         }
-        var notice = (PendingNotice)state!;
         try
         {
-            // 时钟回调可能运行在线程池；队列、窗口和待确认状态只在 UI 线程访问。
-            dispatcher.BeginInvoke(() => Repeat(notice));
+            // 即使旧回调已经入队，也要在 UI 线程重新核对最新的确认状态、排期与设置。
+            dispatcher.BeginInvoke(Pump);
         }
         catch (InvalidOperationException error)
         {
-            log.WriteError($"事件 {notice.Item.Id} 再次提醒派发失败", error);
+            log.WriteError("派发提醒失败", error);
         }
     }
 
-    private void Repeat(PendingNotice notice)
+    private void Show(Notice notice, int lead, bool repeat)
     {
-        // 关闭提醒后，先前已进入 Dispatcher 的回调也不得再次入队。
-        if (disposed || notice.Timer is null)
+        var item = notice.Item;
+        var count = notice.RepeatCount + (repeat ? 1 : 0);
+        var label = $"事件 ID {item.Id}，阶段 {item.Stage}，重复次数 {count}";
+        NotificationWindow? window = null;
+        try
+        {
+            window = new NotificationWindow(item, settings(), count, message => log.Write($"{label}，{message}"), clock);
+            if (lead > 0)
+            {
+                window.Heading.Text = $"预告 · 开始前 {lead} 分钟提醒";
+            }
+            showWindow(window);
+            if (!window.IsVisible)
+            {
+                throw new InvalidOperationException("提醒窗口未能显示");
+            }
+        }
+        catch (Exception error)
+        {
+            notices[item.SignalKey] = notice with { State = Phase.Failed };
+            log.WriteError($"{label}，弹窗失败，下次同步重试", error);
+            window?.CloseFromService("显示失败");
+            Save();
+            return;
+        }
+        // 构造或显示失败都不能消耗重复次数，也不能写入成功时间。
+        active = window;
+        activeKey = item.SignalKey;
+        window.Closed += OnClosed;
+        notices[activeKey] = new Notice(item, Phase.Showing, count, clock.GetUtcNow());
+        Save();
+        log.Write($"{label}，显示重置提醒" + (lead > 0 ? $"（提前 {lead} 分钟）" : ""));
+        PlaySound();
+    }
+
+    private void PlaySound()
+    {
+        if (settings().EnableSound)
+        {
+            try
+            {
+                SystemSounds.Asterisk.Play();
+            }
+            catch (Exception error)
+            {
+                log.WriteError("系统声音失败", error);
+            }
+        }
+    }
+
+    private void OnClosed(object? sender, EventArgs args)
+    {
+        if (sender is not NotificationWindow window || activeKey is not { } key || !ReferenceEquals(window, active))
         {
             return;
         }
-        notice.Timer.Dispose();
-        notice.Timer = null;
-        queue.Enqueue(notice.Item.SignalKey);
-        ShowNext();
+        window.Closed -= OnClosed;
+        active = null;
+        activeKey = null;
+        if (disposed)
+        {
+            return;
+        }
+        var notice = notices[key];
+        if (window.IsAcknowledged)
+        {
+            notices[key] = notice with { State = Phase.Acknowledged };
+        }
+        else if (window.TimedOut)
+        {
+            var waiting = notice with { State = Phase.Waiting, TimedOutAt = clock.GetUtcNow() };
+            notices[key] = settings().CanRepeatReminder(notice.RepeatCount) ? waiting : Finish(waiting);
+        }
+        log.Write($"事件 ID {notice.Item.Id}，阶段 {notice.Item.Stage}，{Describe(notice.Item)}");
+        Save();
+        dispatcher.BeginInvoke(Pump);
     }
 
-    private void ClearPending()
+    public void Remind(ResetEvent item)
     {
-        queue.Clear();
-        RemovePending(_ => true);
+        if (disposed)
+        {
+            return;
+        }
+        if (!verified || Blocked(item) is not null)
+        {
+            var reason = Blocked(item) ?? "请先立即检查以确认公告状态";
+            log.Write($"事件 ID {item.Id}，手动提醒未显示：{reason}");
+            Warning?.Invoke(reason);
+            return;
+        }
+        if (activeKey == Key(item))
+        {
+            active?.Activate();
+            return;
+        }
+        notices.Remove(Key(item));
+        Add(item);
+        log.Write($"事件 ID {item.Id}，手动重新提醒");
+        Save();
+        Pump();
+    }
+
+    public void Test()
+    {
+        if (disposed)
+        {
+            return;
+        }
+        if (testWindow is not null)
+        {
+            testWindow.Activate();
+            return;
+        }
+        var sample = new ResetEvent("test", "reset_completed", "global", clock.GetUtcNow(), null,
+            "这是一条本地测试消息，没有发生真实重置。关闭不会影响任何实际提醒。", JsonSerializer.SerializeToElement(new { }));
+        try
+        {
+            testWindow = new NotificationWindow(sample, settings() with { EnableRepeatReminder = false }, 0,
+                message => log.Write("测试弹窗，" + message), clock);
+            testWindow.Heading.Text = "测试弹窗 · 本地示例";
+            testWindow.Title = "测试弹窗";
+            testWindow.Closed += (_, _) => testWindow = null;
+            showWindow(testWindow);
+            PlaySound();
+        }
+        catch (Exception error)
+        {
+            testWindow?.CloseFromService("显示失败");
+            testWindow = null;
+            log.WriteError("测试弹窗失败", error);
+            Warning?.Invoke("测试弹窗失败，请查看日志。");
+        }
     }
 
     public void Dispose()
@@ -275,14 +574,8 @@ public sealed class NotificationService : IDisposable
             return;
         }
         disposed = true;
-        ClearPending();
-        try
-        {
-            active?.CloseFromService("程序退出");
-        }
-        catch (Exception e)
-        {
-            log.WriteError("提醒关闭失败", e);
-        }
+        timer?.Dispose();
+        active?.CloseFromService("程序退出");
+        testWindow?.CloseFromService("程序退出");
     }
 }

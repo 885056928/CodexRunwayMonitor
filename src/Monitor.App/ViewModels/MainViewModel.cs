@@ -18,6 +18,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         SettingsCommand = new RelayCommand(ExecuteOpenSettings, CanInteract);
         StatisticsCommand = new RelayCommand(ExecuteOpenStatistics, CanInteract);
         HistoryCommand = new RelayCommand(ExecuteOpenHistory, CanInteract);
+        TestNotificationCommand = new RelayCommand(ExecuteTestNotification, CanInteract);
         LogsCommand = new RelayCommand(ExecuteOpenLogs, CanInteract);
         ExitCommand = new AsyncRelayCommand(ExecuteExitAsync, controller.ReportOperationError, CanInteract);
     }
@@ -68,6 +69,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public RelayCommand SettingsCommand { get; }
     public RelayCommand StatisticsCommand { get; }
     public RelayCommand HistoryCommand { get; }
+    public RelayCommand TestNotificationCommand { get; }
     public RelayCommand LogsCommand { get; }
     public AsyncRelayCommand ExitCommand { get; }
 
@@ -79,12 +81,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         if (!ReferenceEquals(status.Latest, value.Latest))
         {
-            LatestEvent = value.Latest is null ? null : new EventViewModel(value.Latest);
+            LatestEvent = value.Latest is null ? null : new EventViewModel(value.Latest, controller: controller);
         }
         if (!ReferenceEquals(status.Recent, value.Recent))
         {
             Upcoming = value.Recent?.Items.Where(item => item.IsPending).DistinctBy(item => item.SignalKey)
-                .Select(item => new EventViewModel(item)).ToArray() ?? [];
+                .Select(item => new EventViewModel(item, controller: controller)).ToArray() ?? [];
         }
         status = value;
         settings = config;
@@ -95,8 +97,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
         SettingsCommand.NotifyCanExecuteChanged();
         StatisticsCommand.NotifyCanExecuteChanged();
         HistoryCommand.NotifyCanExecuteChanged();
+        TestNotificationCommand.NotifyCanExecuteChanged();
         LogsCommand.NotifyCanExecuteChanged();
         ExitCommand.NotifyCanExecuteChanged();
+    }
+
+    internal void UpdateReminders()
+    {
+        LatestEvent?.UpdateReminder();
+        foreach (var item in Upcoming)
+        {
+            item.UpdateReminder();
+        }
+    }
+
+    private void ExecuteTestNotification()
+    {
+        controller.TestNotification();
     }
 
     public void SetFeedback(string text)

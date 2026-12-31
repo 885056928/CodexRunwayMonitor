@@ -15,6 +15,8 @@ internal static class NotificationReminderTests
     public static async Task RunAsync(string directory, string screenshotPath, Action<bool, string> check)
     {
         await VerifyRemindersAsync(directory, screenshotPath, check);
+        await VerifyRecoveryAsync(directory, check);
+        await VerifyDisplayFailureAsync(directory, check);
         var entries = Directory.EnumerateFiles(Path.Combine(directory, "Logs"), "app.log", SearchOption.AllDirectories)
             .SelectMany(File.ReadLines).ToArray();
         check(entries.Any(line => line.Contains("事件 ID title-close") && line.Contains("手动关闭")) &&
@@ -229,6 +231,162 @@ internal static class NotificationReminderTests
         clock.Advance(TimeSpan.FromHours(1));
         await FlushAsync();
         check(Windows().Length == 0 && clock.PendingTimers == 0, "Disposal cancels pending reminders without reopening windows");
+    }
+
+    private static async Task VerifyDisplayFailureAsync(string directory, Action<bool, string> check)
+    {
+        var clock = new TestClock();
+        var settings = new AppSettings { EnableSound = false, MaxReminderRepeats = 1 };
+        await using var log = new LoggingService(Path.Combine(directory, "Logs"));
+        var fail = true;
+        void ShowWindow(NotificationWindow window)
+        {
+            if (fail)
+            {
+                throw new InvalidOperationException("模拟窗口显示失败");
+            }
+            window.Show();
+        }
+
+        using var service = new NotificationService(Dispatcher.CurrentDispatcher, () => settings, log, clock, ShowWindow);
+        var item = Event("retry-after-failure");
+        var page = new RecordPage([item], 1, false);
+        service.Enqueue(item);
+        await FlushAsync();
+        check(Windows().Length == 0 && service.Describe(item).StartsWith("未提醒 · 弹窗失败"),
+            "A failed window is never recorded as displayed");
+        fail = false;
+        service.UpdateSchedules(page);
+        await FlushAsync();
+        check(Windows().Length == 1 && service.Describe(item).StartsWith("已提醒"), "Next sync retries a failed delivery");
+        clock.Advance(TimeSpan.FromSeconds(10));
+        await FlushAsync();
+        fail = true;
+        clock.Advance(TimeSpan.FromMinutes(15));
+        await FlushAsync();
+        check(Windows().Length == 0 && service.Describe(item).Contains("弹窗失败"), "Failed repeat waits for a fresh sync without a retry loop");
+        fail = false;
+        service.UpdateSchedules(page);
+        await FlushAsync();
+        check(((TextBlock)Windows().Single().FindName("CloseHint")).Text.Contains("第 1 次"), "Failed repeat does not consume its only repeat slot");
+        Windows().Single().Close();
+        await FlushAsync();
+    }
+
+    private static async Task VerifyRecoveryAsync(string directory, Action<bool, string> check)
+    {
+        var clock = new TestClock();
+        var settings = new AppSettings { EnableSound = false, EnableRepeatReminder = false };
+        await using var log = new LoggingService(Path.Combine(directory, "Logs"));
+        var start = clock.GetUtcNow().AddHours(2);
+        var preview = Event("global-preview") with
+        {
+            Kind = "reset_scheduled",
+            Raw = JsonSerializer.SerializeToElement(new
+            {
+                scheduleState = "pending", schedulePrecision = "date",
+                scheduleWindow = new { startAt = start, endAt = start.AddDays(1) }
+            })
+        };
+        var page = new RecordPage([preview, Event("historical")], 1, false);
+        async Task<NotificationService> OpenAsync()
+        {
+            var service = new NotificationService(Dispatcher.CurrentDispatcher, () => settings, log, clock);
+            await service.InitializeAsync(directory, message => throw new Exception(message),
+                (message, error) => throw new Exception(message, error));
+            return service;
+        }
+
+        using (var first = await OpenAsync())
+        {
+            first.UpdateSchedules(page);
+            await FlushAsync();
+            check(Windows().Length == 1 && first.Describe(preview).Contains("正在显示") &&
+                first.Describe(page.Items[1]).Contains("历史完成"), "Existing pending preview is delivered independently of historical IDs");
+            first.UpdateSchedules(page);
+            check(Windows().Length == 1, "Second sync never duplicates a visible preview");
+            first.Dispose();
+            await first.FlushAsync();
+        }
+        using (var restored = await OpenAsync())
+        {
+            check(Windows().Length == 0, "Startup waits for a fresh page before replaying a preview");
+            restored.UpdateSchedules(page);
+            await FlushAsync();
+            check(Windows().Length == 1, "An open unacknowledged preview is restored after restart");
+            clock.Advance(TimeSpan.FromSeconds(10));
+            await FlushAsync();
+            check(restored.Describe(preview).Contains("提前 30"), "Advance timers are independent of timeout repeats");
+            clock.Advance(start.AddMinutes(-30) - clock.GetUtcNow() - TimeSpan.FromSeconds(1));
+            await FlushAsync();
+            check(Windows().Length == 0, "No early 30-minute alert");
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await FlushAsync();
+            check(((TextBlock)Windows().Single().FindName("Heading")).Text.Contains("30 分钟"), "Date window uses its explicit start for the 30-minute reminder");
+            clock.Advance(TimeSpan.FromSeconds(10));
+            await FlushAsync();
+            clock.Advance(start.AddMinutes(-10) - clock.GetUtcNow());
+            await FlushAsync();
+            check(((TextBlock)Windows().Single().FindName("Heading")).Text.Contains("10 分钟"), "Ten-minute advance alert fires once");
+            Windows().Single().Close();
+            await FlushAsync();
+            restored.Dispose();
+            await restored.FlushAsync();
+        }
+        using (var confirmed = await OpenAsync())
+        {
+            confirmed.UpdateSchedules(page);
+            await FlushAsync();
+            check(Windows().Length == 0 && clock.PendingTimers == 0 && confirmed.Describe(preview).Contains("已确认"),
+                "Manual acknowledgement survives restart and cancels every remaining timer");
+            settings = settings with { EnableRepeatReminder = true };
+            confirmed.Enqueue(Event("waiting"));
+            confirmed.Enqueue(Event("queued"));
+            confirmed.Enqueue(Event("queued-next"));
+            await FlushAsync();
+            clock.Advance(TimeSpan.FromSeconds(10));
+            await FlushAsync();
+            check(EventId(Windows().Single()).EndsWith("queued"), "Second notification is visible when exiting");
+            confirmed.Dispose();
+            await confirmed.FlushAsync();
+        }
+        using var last = await OpenAsync();
+        clock.Advance(TimeSpan.FromMinutes(3));
+        last.UpdateSchedules(page);
+        await FlushAsync();
+        check(EventId(Windows().Single()).EndsWith("queued"), "Restart restores visible completion before remaining queue");
+        Windows().Single().Close();
+        await FlushAsync();
+        check(EventId(Windows().Single()).EndsWith("queued-next"), "Queued notification survives restart");
+        Windows().Single().Close();
+        await FlushAsync();
+        clock.Advance(TimeSpan.FromMinutes(12) - TimeSpan.FromSeconds(1));
+        await FlushAsync();
+        check(Windows().Length == 0, "Restart preserves the original timeout deadline");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await FlushAsync();
+        check(EventId(Windows().Single()).EndsWith("waiting"), "Waiting completion repeats at original deadline");
+        Windows().Single().Close();
+        await FlushAsync();
+        var expired = preview with { Id = "expired", EffectiveAt = clock.GetUtcNow().AddMinutes(-1),
+            Raw = JsonSerializer.SerializeToElement(new { scheduleState = "pending" }) };
+        var future = expired with { Id = "future", EffectiveAt = clock.GetUtcNow().AddMinutes(40) };
+        settings = settings with { EnableRepeatReminder = false, Remind30MinutesBefore = false };
+        last.UpdateSchedules(new RecordPage([expired, future], 1, false));
+        await FlushAsync();
+        check(last.Describe(expired).Contains("失效") && EventId(Windows().Single()).EndsWith("future"),
+            "An expired pending schedule cannot block a valid future schedule");
+        clock.Advance(TimeSpan.FromSeconds(10));
+        await FlushAsync();
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await FlushAsync();
+        check(Windows().Length == 0 && last.Describe(future).Contains("提前 10"), "Disabling only the 30-minute lead leaves the ten-minute trigger");
+        last.UpdateSchedules(new RecordPage([], 1, false));
+        clock.Advance(TimeSpan.FromMinutes(25));
+        await FlushAsync();
+        check(Windows().Length == 0 && clock.PendingTimers == 0, "Withdrawing a preview cancels pending advance reminders");
+        last.Dispose();
+        await last.FlushAsync();
     }
 
     private static ResetEvent Event(string id)

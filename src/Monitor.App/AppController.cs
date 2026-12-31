@@ -19,7 +19,10 @@ public sealed class AppController : IAsyncDisposable
         this.usageClient = usageClient;
         this.usageReporter = usageReporter;
         UsageEndpointReady = usageEndpointReady;
+        notifications = new NotificationService(dispatcher, () => Settings, Log);
         ViewModel = new MainViewModel(this);
+        notifications.Changed += ViewModel.UpdateReminders;
+        notifications.Warning += ViewModel.SetFeedback;
         ViewModel.Apply(monitor.Status, settings);
     }
 
@@ -28,7 +31,7 @@ public sealed class AppController : IAsyncDisposable
     private readonly UsageReporter usageReporter;
     private readonly JsonStore<AppSettings> settingsStore;
     private readonly Dispatcher dispatcher;
-    private NotificationService? notifications;
+    private readonly NotificationService notifications;
     private TrayService? tray;
     private MainWindow? main;
     private SettingsWindow? settingsWindow;
@@ -75,6 +78,8 @@ public sealed class AppController : IAsyncDisposable
             var reporter = new UsageReporter(usageClient, identityStore, usageEndpoint,
                 typeof(AppController).Assembly.GetName().Version?.ToString() ?? "1.1.0", log.Write);
             var controller = new AppController(client, store, log, settings, monitor, dispatcher, usageClient, reporter, usageEndpoint.IsConfigured);
+            await controller.notifications.InitializeAsync(dataDirectory, Warning, InvalidContent);
+            controller.ViewModel.UpdateReminders();
             if (warnings.Count > 0)
                 controller.ViewModel.SetFeedback(string.Join("；", warnings));
             monitor.StatusChanged += controller.OnStatusChanged;
@@ -112,10 +117,24 @@ public sealed class AppController : IAsyncDisposable
     public void Attach(MainWindow window, bool showTray = true)
     {
         main = window;
-        notifications = new NotificationService(dispatcher, () => Settings, Log);
-        Monitor.EventDetected += notifications.Enqueue;
+        ViewModel.UpdateReminders();
         if (showTray) tray = new TrayService(this);
     }
+    internal string ReminderStatus(ResetEvent item)
+    {
+        return notifications.Describe(item);
+    }
+
+    internal void Remind(ResetEvent item)
+    {
+        notifications.Remind(item);
+    }
+
+    internal void TestNotification()
+    {
+        notifications.Test();
+    }
+
     private void OnStatusChanged(MonitorStatus value)
     {
         if (Exiting || dispatcher.HasShutdownStarted) return;
@@ -123,9 +142,10 @@ public sealed class AppController : IAsyncDisposable
         {
             if (Exiting) return;
             var snapshot = Monitor.Status;
-            if (value.Recent is { } page && !ReferenceEquals(displayedPage, page))
+            // 只在整页成功保存后统一派发，避免同时订阅单条检测事件而重复弹窗。
+            if (main is not null && value.LastSuccess.HasValue && value.Recent is { } page && !ReferenceEquals(displayedPage, page))
             {
-                notifications?.UpdateSchedules(page);
+                notifications.UpdateSchedules(page, value.NotificationKeys, value.Latest);
                 displayedPage = page;
             }
             ViewModel.Apply(snapshot, Settings);
@@ -182,7 +202,7 @@ public sealed class AppController : IAsyncDisposable
             Statistics = null;
         }
         Settings = settings; Log.Enabled = settings.EnableLogging;
-        notifications?.ApplySettings();
+        notifications.ApplySettings();
         await Monitor.UpdateSettingsAsync(settings);
         await usageReporter.ApplyAsync(settings.EnableUsageReporting);
         ViewModel.Apply(Monitor.Status, settings); ViewModel.SetFeedback("设置已保存并生效。"); Log.Write("设置保存成功");
@@ -304,9 +324,10 @@ public sealed class AppController : IAsyncDisposable
         historyWindow?.Close();
         await Monitor.DisposeAsync(); Monitor.StatusChanged -= OnStatusChanged;
         await usageReporter.DisposeAsync();
-        if (notifications is not null) Monitor.EventDetected -= notifications.Enqueue;
+        notifications.Dispose();
+        await notifications.FlushAsync();
         // 监控取消完成后才释放窗口、连接和日志，保持退出时的资源归属与顺序。
-        notifications?.Dispose(); tray?.Dispose(); client.Dispose(); usageClient.Dispose();
+        tray?.Dispose(); client.Dispose(); usageClient.Dispose();
         settingsWindow?.Close(); main?.Close(); Log.Write("程序退出"); await Log.DisposeAsync();
     }
 }

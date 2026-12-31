@@ -14,6 +14,27 @@ tests.Add(("429 JSON retryAfter preserved", async () => { var e = await Throws<A
 tests.Add(("Timeout interrupts request", async () => { using var c = new HttpClient(new FakeHandler(async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return new(); })); var api = new ApiService(c, new("https://example.com"), TimeSpan.FromMilliseconds(30)); await Throws<TimeoutException>(() => api.GetLatestAsync()); }));
 tests.Add(("Caller cancellation preserved", async () => { using var cts = new CancellationTokenSource(); cts.Cancel(); await Throws<OperationCanceledException>(() => Api(valid).GetLatestAsync(cts.Token)); }));
 ResetEvent Event(string id, int? day = null) => new(id, "reset_completed", "global", day is null ? null : new DateTimeOffset(2026, 9, day.Value, 0, 0, 0, TimeSpan.Zero), null, null, System.Text.Json.JsonSerializer.SerializeToElement(new { id }));
+tests.Add(("First sync alerts a pending preview but never a related or historical completion", async () =>
+{
+    var store = new MemoryStore<EventState>(new());
+    var processor = new EventProcessor(store, new());
+    var preview = Event("preview") with
+    {
+        Kind = "reset_scheduled",
+        Raw = System.Text.Json.JsonSerializer.SerializeToElement(new { scheduleState = "pending" })
+    };
+    var completed = Event("baseline", 10) with
+    {
+        Raw = System.Text.Json.JsonSerializer.SerializeToElement(new { relatedRecordIds = new[] { "obsolete" } })
+    };
+    var page = new RecordPage([preview, preview with { Id = "obsolete" }, completed], 1, false);
+    Check((await processor.ProcessPageAsync(page, true)).Single() == preview);
+    Check(processor.State.NotificationKeys.Count == 0 && processor.State.Recent!.Items.Length == 2);
+    var next = Event("new", 11);
+    Check(await processor.ProcessAsync(next, true));
+    processor = new EventProcessor(store, await store.LoadAsync());
+    Check(!await processor.ProcessAsync(next, true) && processor.State.NotificationKeys.SetEquals([next.SignalKey]));
+}));
 tests.Add(("First event silent, new ID notifies, restart and rollback dedupe", async () =>
 {
     var store = new MemoryStore<EventState>(new()); var processor = new EventProcessor(store, new());

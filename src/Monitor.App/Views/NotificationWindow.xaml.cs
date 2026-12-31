@@ -46,9 +46,12 @@ public partial class NotificationWindow : Window
             CloseHint.Text = progress + "手动关闭即确认，不再重复提醒。";
             return;
         }
+        var hasLead = DataContext is EventViewModel model && NotificationService.Start(model.Item) is { } start
+            && ((settings.Remind30MinutesBefore && start > clock.GetUtcNow().AddMinutes(30))
+                || (settings.Remind10MinutesBefore && start > clock.GetUtcNow().AddMinutes(10)));
         var next = settings.CanRepeatReminder(repeatCount)
             ? $"超时后 {settings.ReminderIntervalMinutes} 分钟再提醒。"
-            : "超时后不再提醒。";
+            : hasLead ? "仍有提前提醒。" : "超时后不再提醒。";
         CloseHint.Text = $"{progress}{autoCloseDelay.TotalSeconds:0} 秒后自动关闭。{next}手动关闭即确认。";
     }
 

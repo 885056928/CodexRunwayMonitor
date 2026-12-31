@@ -4,13 +4,16 @@ public sealed record EventState
 {
     public HashSet<string> ProcessedIds { get; init; } = new(StringComparer.Ordinal);
     public HashSet<string> ProcessedSignals { get; init; } = new(StringComparer.Ordinal);
+    // 新完成事件的派发资格随检测结果原子保存。窗口是否真正显示由客户端单独记录。
+    public HashSet<string> NotificationKeys { get; init; } = new(StringComparer.Ordinal);
     public ResetEvent? Latest { get; init; }
     public RecordPage? Recent { get; init; }
     public DateTimeOffset? TimeHighWatermark { get; init; }
 
     public void Validate()
     {
-        if (ProcessedIds is null || ProcessedIds.Any(string.IsNullOrWhiteSpace) ||
+        if (NotificationKeys is null || NotificationKeys.Any(string.IsNullOrWhiteSpace) ||
+            ProcessedIds is null || ProcessedIds.Any(string.IsNullOrWhiteSpace) ||
             ProcessedSignals is null || ProcessedSignals.Any(string.IsNullOrWhiteSpace) ||
             (Latest is not null && (!ProcessedIds.Contains(Latest.Id) || Latest.Kind != "reset_completed")) ||
             (Recent is not null && (Recent.Page != 1 || Recent.Items is null || Recent.Items.Length > 10 ||
@@ -58,7 +61,8 @@ public sealed class EventProcessor(IStateStore<EventState> store, EventState sta
             signals.Add(item.RecordKey);
             if (item.IsSchedule)
             {
-                if (item.IsPending && !known && !related.Contains(item.Id) && !(first && firstRunSilent))
+                // 首次静默只适用于历史完成记录，进行中的公告仍需及时提醒。
+                if (item.IsPending && !known && !related.Contains(item.Id))
                 {
                     notices.Add(item);
                 }
@@ -89,8 +93,12 @@ public sealed class EventProcessor(IStateStore<EventState> store, EventState sta
             firstCompletion = false;
         }
 
+        var keys = new HashSet<string>(State.NotificationKeys, StringComparer.Ordinal);
+        keys.UnionWith(notices.Where(item => !item.IsSchedule).Select(item => item.SignalKey));
+        keys.IntersectWith(page.Items.Select(item => item.SignalKey));
         var next = new EventState
         {
+            NotificationKeys = keys,
             ProcessedIds = ids,
             ProcessedSignals = signals,
             Latest = latest,

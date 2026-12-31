@@ -10,6 +10,7 @@ public sealed record MonitorStatus(bool Running = false, bool Busy = false, Date
     DateTimeOffset? LastSuccess = null, DateTimeOffset? NextCheck = null, DateTimeOffset? BlockedUntil = null,
     string Message = "尚未检查", bool Error = false, ResetEvent? Latest = null)
 {
+    public IReadOnlySet<string> NotificationKeys { get; init; } = new HashSet<string>();
     public RecordPage? Recent { get; init; }
 }
 
@@ -96,8 +97,13 @@ public sealed class MonitoringService : IAsyncDisposable
             var message = notices.Count > 0 ? $"检测到 {notices.Count} 条新动态" :
                 page.Items.Length == 0 ? "连接正常，暂无公开记录" : "连接正常，已同步最新动态";
             log("HTTP 200，" + message, false);
+            foreach (var removed in page.Items.Except(processor.State.Recent!.Items))
+            {
+                log($"事件 ID {removed.Id}，阶段 {removed.Stage}，不弹窗：已有对应完成记录", false);
+            }
             Change(s => s with
             {
+                NotificationKeys = processor.State.NotificationKeys,
                 LastSuccess = clock.GetUtcNow(), Latest = processor.State.Latest, Recent = processor.State.Recent,
                 Error = false, Message = message
             });

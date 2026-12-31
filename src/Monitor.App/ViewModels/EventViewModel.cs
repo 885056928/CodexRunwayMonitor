@@ -6,9 +6,14 @@ namespace Monitor.App;
 
 public sealed class EventViewModel : INotifyPropertyChanged
 {
-    public EventViewModel(ResetEvent value, TimeProvider? clock = null)
+    public EventViewModel(ResetEvent value, TimeProvider? clock = null, AppController? controller = null)
     {
         Item = value;
+        this.controller = controller;
+        if (controller is not null)
+        {
+            RemindCommand = new RelayCommand(ExecuteRemind, CanRemind);
+        }
         this.clock = clock ?? TimeProvider.System;
         OpenSourceCommand = new RelayCommand(OpenSource, CanOpenSource);
         UpdateCountdown();
@@ -18,6 +23,9 @@ public sealed class EventViewModel : INotifyPropertyChanged
 
     private static readonly Brush ScheduleAccent = new SolidColorBrush(Color.FromRgb(0xB6, 0x4A, 0x05));
     private readonly TimeProvider clock;
+    private readonly AppController? controller;
+    public string ReminderStatus => controller?.ReminderStatus(Item) ?? "";
+    public bool ShowReminder => controller is not null;
     public ResetEvent Item { get; }
     public string Title => Describe(Item);
     public Brush Accent => AccentFor(Item);
@@ -46,11 +54,28 @@ public sealed class EventViewModel : INotifyPropertyChanged
 
     #region 命令
 
+    public RelayCommand? RemindCommand { get; }
     public RelayCommand OpenSourceCommand { get; }
 
     #endregion
 
     #region 方法
+
+    internal void UpdateReminder()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ReminderStatus)));
+        RemindCommand?.NotifyCanExecuteChanged();
+    }
+
+    private bool CanRemind()
+    {
+        return controller is { Exiting: false };
+    }
+
+    private void ExecuteRemind()
+    {
+        controller?.Remind(Item);
+    }
 
     internal static Brush AccentFor(ResetEvent item)
     {
